@@ -1,0 +1,112 @@
+"""The state of one run, which the tools share: the edit store, ledger, kernel and forward-pass service, plus the
+logging every tool uses. Built by `wsp.harness.setup.build_run`; tools receive it and nothing else."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+
+from typing import TYPE_CHECKING
+from collections.abc import Iterable
+from typing import Any
+from wsp.types import Json
+
+if TYPE_CHECKING:
+    from wsp.harness.kernel import Kernel
+    from wsp.harness.service.requests import ForwardPassService
+    from wsp.harness.state.edits import BaseWeights, EditStore
+    from wsp.harness.state.ledger import Ledger
+    from wsp.harness.tools.registry import ToolRegistry
+
+
+class RunContext:
+    """Everything one run owns: edit store, ledger, kernel, service, and the logs (see `build_run`)."""
+
+    def __init__(
+        self,
+        run_dir: str,
+        *,
+        base: BaseWeights,
+        store: EditStore,
+        ledger: Ledger,
+        kernel: Kernel,
+        service: ForwardPassService,
+        registry: ToolRegistry,
+        dev_ids: Iterable[str],
+        caps: Json,
+        budget: int,
+        min_explanation_words: int = 8,
+    ) -> None:
+        self.dir = os.path.abspath(run_dir)
+        self.base, self.store, self.ledger, self.kernel = base, store, ledger, kernel
+        self.service, self.registry, self.dev_ids, self.caps = service, registry, set(dev_ids), caps
+        self.min_words = min_explanation_words
+        self.lock = threading.Lock()  # one tool call at a time
+        self._seq = 0
+        self.state: Json = {
+            "budget": budget,
+            "passes": ledger.used,
+            "runs": 0,
+            "python_blocked": 0,
+            "kernel_restarts": 0,
+            "refused": {},
+            "unexplained_streak": 0,
+            "calls": 0,
+            "edit_hash": store.state_hash(),
+            "tools": registry.names(),
+            "done": False,
+        }
+
+    def log(self, kind: str, **fields: Any) -> None:
+        """Append one record to tool_calls.jsonl."""
+        self._seq += 1
+        with open(os.path.join(self.dir, "tool_calls.jsonl"), "a") as file:
+            file.write(
+                json.dumps({"t": round(time.time(), 3), "seq": self._seq, "kind": kind, **fields}, default=str) + "\n"
+            )
+
+    def record_event(self, record: Json) -> None:
+        """Append one record of the model's session (driver events: init, assistant, user, result) to events.jsonl."""
+        with open(os.path.join(self.dir, "events.jsonl"), "a") as file:
+            file.write(json.dumps(record, default=str) + "\n")
+
+    def save_state(self) -> None:
+        """Write state.json (atomically) with the current counters."""
+        self.state.update(
+            passes=self.ledger.used,
+            runs=self.kernel.runs,
+            kernel_restarts=self.kernel.restarts,
+            edit_hash=self.store.state_hash(),
+            refused_identical=self.ledger.s["refused_identical"],
+            failed_passes=self.ledger.s["failed"],
+        )
+        tmp_path = os.path.join(self.dir, "state.json.tmp")
+        json.dump(self.state, open(tmp_path, "w"), indent=1)
+        os.replace(tmp_path, os.path.join(self.dir, "state.json"))
+
+    def refuse(self, reason: str, tool: str, **fields: Any) -> None:
+        """Count and log a refused call (nothing ran, nothing was charged)."""
+        self.state["refused"][reason] = self.state["refused"].get(reason, 0) + 1
+        self.log("refused", tool=tool, reason=reason, **fields)
+        self.save_state()
+
+    def explained(self, explanation: object) -> bool:
+        """True when `explanation` meets the minimum word count."""
+        return isinstance(explanation, str) and len(explanation.split()) >= self.min_words
+
+    def finish(self) -> Json:
+        """End of the run: export the final edit for the evaluator and close the kernel."""
+        manifest = self.store.export_final(os.path.join(self.dir, "final"))
+        self.state["done"] = True
+        self.log(
+            "finish", state_hash=manifest["state_hash"], tensors=[tensor["name"] for tensor in manifest["tensors"]]
+        )
+        self.save_state()
+        self.kernel.close()
+        return manifest
+
+    def close(self) -> None:
+        """Stop the kernel and finish the logs."""
+        self.kernel.close()

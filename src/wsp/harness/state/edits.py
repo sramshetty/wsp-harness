@@ -1,0 +1,199 @@
+"""The edit store and the `save_edit` guard: the authors' edit rules enforced in code, with a hash chain over every
+change.
+
+Refused: the final norm, the embedding/output matrix, a whole tensor multiplied by a constant, an unknown name, a
+changed
+shape, non-finite values. Edits are stored rounded to bfloat16. The authoritative state lives here, outside the
+sandboxed
+kernel, which only reads exported files and proposes edits through the parent. Hashes follow the authors' convention:
+SHA-256 of a tensor's bfloat16 bit pattern; `state_hash` covers all current edits."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+
+import numpy as np
+
+from wsp.harness.kernel.runtime import stnp
+
+from typing import Any, Protocol
+from wsp.types import Json
+
+FORBIDDEN = {
+    "model.norm.weight": "the final norm",
+    "model.embed_tokens.weight": "the embedding / output matrix (tied)",
+    "lm_head.weight": "the output matrix (tied to the embedding)",
+}
+EMPTY_STATE = hashlib.sha256(b"").hexdigest()
+
+
+class EditRefused(ValueError):
+    """Raised by save_edit; the message is what the agent sees."""
+
+
+class BaseWeights:
+    """Read-only view of the unedited model's tensors."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self._shapes = stnp.shapes(path)
+
+    def names(self) -> list[str]:
+        """All tensor names."""
+        return sorted(self._shapes)
+
+    def shape(self, name: str) -> tuple[int, ...]:
+        """Shape of tensor `name`."""
+        return self._shapes[name]
+
+    def f32(self, name: str) -> np.ndarray:
+        """Tensor `name` as float32."""
+        return stnp.load_f32(self.path, name)
+
+
+def is_scalar_multiple(base: np.ndarray, edit: np.ndarray, rtol: float = 0.012) -> bool:
+    """True when `edit` equals c * `base` for a single constant c != 1 (within bfloat16 rounding), i.e. a whole-tensor
+    rescale.
+
+    Args:
+        base: original tensor.
+        edit: proposed tensor.
+        rtol: per-entry tolerance, sized for bfloat16 rounding.
+    """
+    original, edited = base.astype(np.float64).ravel(), edit.astype(np.float64).ravel()
+    denom = float(original @ original)
+    if denom == 0.0:
+        return False
+    scale = float(edited @ original) / denom
+    if abs(scale - 1.0) < 1e-3:
+        return False
+    return bool(np.all(np.abs(edited - scale * original) <= rtol * np.abs(scale * original) + 1e-12))
+
+
+class EditView(Protocol):
+    """The read-only view of the current edits that a forward-pass service needs (an EditStore or an exported edit)."""
+
+    edits: dict[str, np.ndarray]
+
+    def edited(self) -> list[str]:
+        """Names of the edited tensors."""
+        ...
+
+
+class EditStore:
+    """The agent's proposed edits, with the guard that accepts or refuses each one."""
+
+    def __init__(self, base: BaseWeights, edits_dir: str) -> None:
+        self.base, self.dir = base, edits_dir
+        os.makedirs(edits_dir, exist_ok=True)
+        self.edits: dict[str, np.ndarray] = {}  # name -> float32 array (bfloat16-rounded)
+        self._bits: dict[str, np.ndarray] = {}  # name -> uint16 bits
+        self.seq = 0
+        self._chain = os.path.join(edits_dir, "chain.jsonl")
+
+    # -- state
+    def state_hash(self) -> str:
+        """Hash of the current edit state."""
+        if not self._bits:
+            return EMPTY_STATE
+        return hashlib.sha256(
+            "".join(f"{name}:{stnp.sha256_bits(bits)}\n" for name, bits in sorted(self._bits.items())).encode()
+        ).hexdigest()
+
+    def edited(self) -> list[str]:
+        """Names of the edited tensors, sorted."""
+        return sorted(self.edits)
+
+    def load(self, name: str) -> np.ndarray:
+        """Tensor `name` as float32, with its edit applied."""
+        return self.edits[name].copy() if name in self.edits else self.base.f32(name)
+
+    # -- changes
+    def _log(self, action: str, name: str, digest: str | None) -> Json:
+        self.seq += 1
+        record = {
+            "seq": self.seq,
+            "action": action,
+            "name": name,
+            "edited_sha256": digest,
+            "state_hash": self.state_hash(),
+        }
+        with open(self._chain, "a") as file:
+            file.write(json.dumps(record) + "\n")
+        return record
+
+    def _export(self, name: str) -> None:
+        """Mirror the current edit into the directory the sandboxed kernel reads (read-only there)."""
+        file_path = os.path.join(self.dir, name + ".npy")
+        if name in self.edits:
+            np.save(file_path, self.edits[name])
+        elif os.path.exists(file_path):
+            os.remove(file_path)
+
+    def save_edit(self, name: str, tensor: Any) -> Json:
+        """Guard and store an edit of `name`; raises if refused."""
+        if name in FORBIDDEN:
+            raise EditRefused(f"save_edit refused: {name} is {FORBIDDEN[name]}; edits to it are not allowed")
+        if name not in self.base.names():
+            raise EditRefused(
+                f"save_edit refused: unknown tensor name {name!r} (only the model's own tensors can change)"
+            )
+        edit_array = np.asarray(tensor)
+        if tuple(edit_array.shape) != tuple(self.base.shape(name)):
+            raise EditRefused(
+                f"save_edit refused: shape {tuple(edit_array.shape)} != {tuple(self.base.shape(name))} for {name}; "
+                "shapes "
+                "cannot change"
+            )
+        edit_array = edit_array.astype(np.float32)
+        if not np.all(np.isfinite(edit_array)):
+            raise EditRefused(f"save_edit refused: {name} contains NaN or infinite values")
+        bits = stnp.bf16_bits(edit_array)
+        base_bits = stnp.bf16_bits(self.base.f32(name))
+        if np.array_equal(bits, base_bits):
+            if name in self.edits:
+                self.drop_edit(name)
+            raise EditRefused(
+                f"save_edit: {name} is identical to the original (nothing stored; any earlier edit of it was dropped)"
+            )
+        if is_scalar_multiple(stnp.bits_to_f32(base_bits), stnp.bits_to_f32(bits)):
+            raise EditRefused(
+                f"save_edit refused: {name} is the whole original tensor multiplied by a constant; change specific "
+                "entries, rows, columns or heads instead"
+            )
+        self.edits[name], self._bits[name] = stnp.bits_to_f32(bits), bits
+        self._export(name)
+        record = self._log("save", name, stnp.sha256_bits(bits))
+        return {"name": name, "changed_entries": int((bits != base_bits).sum()), "state_hash": record["state_hash"]}
+
+    def drop_edit(self, name: str) -> Json:
+        """Remove the edit of `name`."""
+        if name not in self.edits:
+            raise EditRefused(f"drop_edit: {name} has no edit")
+        del self.edits[name], self._bits[name]
+        self._export(name)
+        return self._log("drop", name, None)
+
+    def export_final(self, out_dir: str) -> Json:
+        """Write the final edit (changed tensors, with hashes) for the evaluator."""
+        os.makedirs(out_dir, exist_ok=True)
+        manifest: Json = {"state_hash": self.state_hash(), "tensors": []}
+        arrays = {}
+        for i, (name, bits) in enumerate(sorted(self._bits.items())):
+            base_bits = stnp.bf16_bits(self.base.f32(name))
+            arrays[f"t{i}"] = bits
+            manifest["tensors"].append(
+                {
+                    "name": name,
+                    "key": f"t{i}",
+                    "shape": list(bits.shape),
+                    "base_sha256": stnp.sha256_bits(base_bits),
+                    "edited_sha256": stnp.sha256_bits(bits),
+                    "changed_entries": int((bits != base_bits).sum()),
+                }
+            )
+        np.savez(os.path.join(out_dir, "edit.npz"), **arrays)  # type: ignore[arg-type]  # numpy stub quirk
+        json.dump(manifest, open(os.path.join(out_dir, "manifest.json"), "w"), indent=1)
+        return manifest

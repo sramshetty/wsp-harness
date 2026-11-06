@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+env.sh
+.pytest_cache/
+.ruff_cache/
+*.log
+results/**/*.log
+
+/notebooks/
+/docs/
+/scripts/
+/.claude/
+/CLAUDE.md
+/results/*
+!/results/FINDINGS.md

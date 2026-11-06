@@ -1,0 +1,92 @@
+"""Everything done before the agent starts: stage the model, build the data package (`datapkg`), start the kernel and
+assemble the run's context. The model never calls any of this."""
+
+from __future__ import annotations
+
+import os
+
+from wsp.harness.context import RunContext
+from wsp.harness.kernel import Kernel, SandboxSpec, launch_plain
+from wsp.harness.kernel.edit_bridge import EditBridge
+from wsp.harness.service.requests import CAPS
+from wsp.harness.setup.staging import stage_model
+from wsp.harness.state.edits import BaseWeights, EditStore
+from wsp.harness.state.ledger import Ledger
+from wsp.harness.tools import Tool, ToolRegistry, default_tools
+
+from typing import TYPE_CHECKING
+from collections.abc import Iterable
+from wsp.types import Json
+
+if TYPE_CHECKING:
+    from wsp.harness.kernel.sandbox import Launcher
+    from wsp.harness.service.requests import FeedbackPolicy, ForwardPassService
+
+
+def build_run(
+    run_dir: str,
+    model_dir: str,
+    data_dir: str,
+    service: ForwardPassService,
+    *,
+    budget: int,
+    dev_ids: Iterable[str],
+    tools: Iterable[Tool] | None = None,
+    policy: FeedbackPolicy | None = None,
+    launcher: Launcher = launch_plain,
+    caps: Json = CAPS,
+    timeout: float = 900.0,
+    mem_mb: int = 8000,
+    max_runs: int = 300,
+    min_explanation_words: int = 8,
+    allow_unsafe_launcher: bool = False,
+) -> RunContext:
+    """Assemble one run and return its RunContext.
+
+    Args:
+        run_dir: the run folder (created if missing; an existing one resumes its ledger and edits).
+        model_dir: the model directory with model.safetensors.
+        data_dir: the agent's data package (mounted read-only as /data).
+        service: the forward-pass service (real or fake).
+        budget: forward passes the agent may spend.
+        dev_ids: the practice problem ids the agent may use.
+        tools: the Tool instances to offer (the experiment condition); default: `default_tools(policy)`.
+        policy: the feedback policy of the default forward-pass tool (ignored when `tools` is given).
+        launcher: how the kernel worker is started (`launch_bwrap` for real runs).
+        caps: the request caps (default: the authors').
+        timeout: seconds one kernel run may take.
+        mem_mb: memory one kernel run may use.
+        max_runs: how many code runs the agent may make.
+        min_explanation_words: the shortest explanation a call may carry.
+        allow_unsafe_launcher: required to use the unconfined plain launcher (tests and development only).
+    """
+    if launcher is launch_plain and not allow_unsafe_launcher:
+        raise RuntimeError(
+            "the plain launcher does not confine the agent's code (it could read the held-out data); pass "
+            "allow_unsafe_launcher=True for tests and development only"
+        )
+    run_dir = os.path.abspath(run_dir)
+    for folder in ("work", "edits", "requests", "final"):
+        os.makedirs(os.path.join(run_dir, folder), exist_ok=True)
+    base = BaseWeights(os.path.join(model_dir, "model.safetensors"))
+    store = EditStore(base, os.path.join(run_dir, "edits"))
+    ledger = Ledger(os.path.join(run_dir, "ledger.json"), budget)
+    bridge = EditBridge(store, os.path.join(run_dir, "work", ".proposed"))
+    spec = SandboxSpec(
+        os.path.join(run_dir, "work"), os.path.join(run_dir, "edits"), stage_model(run_dir, model_dir), data_dir
+    )
+    kernel = Kernel(spec, launcher, bridge, timeout=timeout, mem_mb=mem_mb, max_runs=max_runs)
+    registry = ToolRegistry(default_tools(policy) if tools is None else tools)
+    return RunContext(
+        run_dir,
+        base=base,
+        store=store,
+        ledger=ledger,
+        kernel=kernel,
+        service=service,
+        registry=registry,
+        dev_ids=dev_ids,
+        caps=caps,
+        budget=budget,
+        min_explanation_words=min_explanation_words,
+    )

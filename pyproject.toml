@@ -1,0 +1,67 @@
+[project]
+name = "wsp"
+version = "0.0.1"
+description = "Agent-harness tools for weight-space programming of small language models"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "torch",
+    "transformers",
+    "datasets",
+    "huggingface_hub",
+    "pandas",
+    "numpy",
+    # the authors' exact grader versions
+    "math-verify==0.9.0",
+    "latex2sympy2_extended==1.11.0",
+    "antlr4-python3-runtime==4.13.2",
+]
+
+[dependency-groups]
+agent = [
+    "claude-agent-sdk>=0.2.177",
+]
+dev = [
+    "jupyter",
+    "matplotlib>=3.11.2",
+    "mypy>=2.4.1",
+    "pytest",
+    "ruff>=0.17.3",
+    "tabulate>=0.10.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wsp"]
+
+[tool.uv]
+default-groups = ["dev"]
+conflicts = []
+
+# Style: ruff format, 120 columns. Lint: pyflakes, syntax errors, and line length (E501) for comments and docstrings the formatter cannot wrap.
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["src/wsp/grading/mathqa.py", "src/wsp/grading/lenient.py", "src/wsp/grading/loop_signals_mcqa.py"]   # the authors' vendored files stay as they were
+
+[tool.ruff.lint]
+select = ["F", "E9", "E501", "ANN", "D417"]
+ignore = ["ANN401"]  # `Any` is allowed where a heavy library type would force an import
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/mutation_test.py" = ["E501"]     # a table of code patterns, one mutant per line
+"scripts/*" = ["ANN", "D"]   # command-line scripts are not annotated
+"tests/**" = ["ANN", "D"]    # neither are tests and their fixtures
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/wsp"]
+exclude = 'src/wsp/grading/(mathqa|lenient|loop_signals_mcqa)\.py'   # the authors' vendored files stay as they were
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true

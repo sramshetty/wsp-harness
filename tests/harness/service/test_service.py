@@ -1,0 +1,110 @@
+"""Tests for forward-pass request validation and the feedback-form filter. Each test says what it pins."""
+
+import pytest
+
+from fakes import FakeService
+from wsp.harness.service.requests import BadRequest, FeedbackPolicy, validate_request
+
+DEV = {"d1", "d2", "d3"}
+GEN = {"type": "generate", "model": "both", "problems": ["d1", "d2"], "n": 4}
+TF = {"type": "teacher_forced", "model": "original", "texts": ["Hello world"], "return": {"token_logprobs": True}}
+
+
+def test_valid_requests_get_defaults_filled():
+    # Pins: a valid generate request is normalized (max_tokens defaults to 8,192); a valid teacher-forced one passes.
+    assert validate_request(GEN, DEV)["max_tokens"] == 8192
+    assert validate_request(TF, DEV)["texts"] == ["Hello world"]
+
+
+def test_generation_cannot_take_a_prompt_or_unknown_fields():
+    # Pins: a free prompt or any unknown field is refused, with a pointer to the allowed way to probe.
+    with pytest.raises(BadRequest, match="no prompt field"):
+        validate_request({**GEN, "prompt": "Solve it"}, DEV)
+    with pytest.raises(BadRequest, match="unknown field"):
+        validate_request({**GEN, "temperature": 0.1}, DEV)
+
+
+def test_teacher_forced_accepts_arbitrary_texts_but_not_unknown_return_keys():
+    # Pins: free-text probing for log-probs and activations is allowed (any text), nothing else.
+    assert validate_request({**TF, "texts": ["a custom prompt + answer", "<bos>raw"]}, DEV)
+    with pytest.raises(BadRequest, match="return"):
+        validate_request({**TF, "return": {"gradients": True}}, DEV)
+
+
+def test_only_dev_problem_ids_are_accepted():
+    # Pins the data firewall at the request level: held-out, transfer or invented ids are refused.
+    with pytest.raises(BadRequest, match="not in the practice set"):
+        validate_request({**GEN, "problems": ["d1", "heldout:123"]}, DEV)
+
+
+@pytest.mark.parametrize(
+    "request_body,error_pattern",
+    [
+        (
+            {**GEN, "model": "both", "problems": ["d1"] * 3, "n": 400},
+            "exceeds the limit of 1024",
+        ),  # both: 1,024 per model
+        ({**GEN, "model": "original", "problems": ["d1"] * 3, "n": 800}, "exceeds the limit of 2048"),
+        ({**GEN, "max_tokens": 9000}, "max_tokens"),
+        ({**GEN, "n": 0}, "positive integer"),
+        ({**GEN, "problems": []}, "non-empty"),
+        ({**TF, "texts": []}, "non-empty"),
+        ({**TF, "texts": ["x"] * 1025}, "exceeds the limit"),
+        ({**TF, "model": "both"}, "original"),
+        ({**TF, "return": {"topk": 51}}, "topk"),
+        ({**TF, "return": {"hidden_states": [19]}}, "hidden_states"),
+        ({**TF, "texts": ["a", "b", "c"], "return": {"attn_layers": [5]}}, "at most 2"),
+        ({**TF, "return": {"attn_layers": [3]}}, "full-attention"),
+        ({"type": "nope"}, "type"),
+        ("not a dict", "type"),
+    ],
+)
+def test_caps_and_malformed_requests_are_refused(request_body, error_pattern):
+    # Pins the authors' caps (answers, tokens, texts, top-k, attention) and strict validation.
+    with pytest.raises(BadRequest, match=error_pattern):
+        validate_request(request_body, DEV)
+
+
+def test_feedback_forms_filter_what_the_agent_sees(tmp_path):
+    # Pins: 'exact' hides log-prob fields, 'logprob' hides accuracy fields, 'both' hides nothing.
+    class Store:  # the fake service only needs the edit list
+        def edited(self):
+            return []
+
+    fake_service = FakeService()
+    teacher_forced_summary = fake_service.run(validate_request(TF, DEV), Store(), str(tmp_path / "a"), 1)
+    generate_summary = fake_service.run(validate_request(GEN, DEV), Store(), str(tmp_path / "b"), 2)
+    assert (
+        "mean_token_logprob" in teacher_forced_summary
+        and "accuracy" in generate_summary["original"]
+        and "paired" in generate_summary
+    )
+    exact_tf, exact_gen = (
+        FeedbackPolicy("exact").filter(teacher_forced_summary),
+        FeedbackPolicy("exact").filter(generate_summary),
+    )
+    assert (
+        "mean_token_logprob" not in exact_tf
+        and "token_logprobs" not in exact_tf["files"]
+        and "accuracy" in exact_gen["original"]
+    )
+    lp_tf, lp_gen = (
+        FeedbackPolicy("logprob").filter(teacher_forced_summary),
+        FeedbackPolicy("logprob").filter(generate_summary),
+    )
+    assert "mean_token_logprob" in lp_tf and "accuracy" not in lp_gen["original"] and "paired" not in lp_gen
+    assert FeedbackPolicy("both").filter(teacher_forced_summary) == teacher_forced_summary
+
+
+def test_a_text_longer_than_the_cap_is_refused():
+    # Pins: the per-text length cap.
+    with pytest.raises(BadRequest, match="longer than"):
+        validate_request({**TF, "texts": ["x" * 60_001]}, DEV)
+    assert validate_request({**TF, "texts": ["x" * 60_000]}, DEV)
+
+
+@pytest.mark.parametrize("invalid_model", ["nope", None, "Both", ""])
+def test_the_generation_model_must_be_one_of_the_three(invalid_model):
+    # Pins: "original", "edited" or "both" only.
+    with pytest.raises(BadRequest, match="model"):
+        validate_request({**GEN, "model": invalid_model}, DEV)
