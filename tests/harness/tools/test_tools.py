@@ -2,6 +2,7 @@
 Each test says what it pins."""
 
 import json
+import logging
 import os
 import threading
 import time
@@ -216,3 +217,16 @@ def test_dispatch_turns_a_tool_crash_into_a_generic_error_and_logs_it(context):
     records = [json.loads(line) for line in open(os.path.join(context.dir, "tool_calls.jsonl"))]
     assert any(record["kind"] == "harness_error" and record["tool"] == "broken" for record in records)
     assert call(context, "echo", {"text": "ok", "explanation": WHY}).text == "ok"
+
+
+def test_dispatch_logs_calls_refusals_and_crashes_at_the_right_levels(context, caplog):
+    # Pins: accepted call = INFO (arguments at DEBUG); a refusal = INFO; a tool crash = ERROR with its traceback.
+    caplog.set_level(logging.DEBUG, logger="wsp")
+    call(context, "echo", {"text": "hello", "explanation": WHY})
+    call(context, "nope", {})
+    call(context, "broken", {"explanation": WHY})
+    messages = {level: [r.getMessage() for r in caplog.records if r.levelno == level] for level in (10, 20, 40)}
+    assert any("echo done in" in m for m in messages[20]) and any("refused nope" in m for m in messages[20])
+    assert any("echo arguments" in m and "hello" in m for m in messages[10])
+    crash = [r for r in caplog.records if r.levelno == 40]
+    assert len(crash) == 1 and "broken crashed" in crash[0].getMessage() and crash[0].exc_info

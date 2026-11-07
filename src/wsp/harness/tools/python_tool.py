@@ -29,7 +29,7 @@ class PythonTool(Tool):
         result = context.kernel.run(code)
         if result.status == "blocked":
             context.state["python_blocked"] += 1
-        context.log(
+        context.record_audit(
             "python",
             code=code,
             status=result.status,
@@ -38,6 +38,6 @@ class PythonTool(Tool):
             runs=context.kernel.runs,
         )
         if context.store.state_hash() != before:
-            context.log("edit_hash", state_hash=context.store.state_hash(), edited=context.store.edited())
+            context.record_audit("edit_hash", state_hash=context.store.state_hash(), edited=context.store.edited())
         context.save_state()
         return result.text if result.text else "(no output)"

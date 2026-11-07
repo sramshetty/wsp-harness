@@ -4,6 +4,7 @@ logging every tool uses. Built by `wsp.harness.setup.build_run`; tools receive i
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -19,6 +20,9 @@ if TYPE_CHECKING:
     from wsp.harness.state.edits import BaseWeights, EditStore
     from wsp.harness.state.ledger import Ledger
     from wsp.harness.tools.registry import ToolRegistry
+
+
+logger = logging.getLogger(__name__)
 
 
 class RunContext:
@@ -59,8 +63,8 @@ class RunContext:
             "done": False,
         }
 
-    def log(self, kind: str, **fields: Any) -> None:
-        """Append one record to tool_calls.jsonl."""
+    def record_audit(self, kind: str, **fields: Any) -> None:
+        """Append one structured audit record (a decision, refusal, forward pass...) to tool_calls.jsonl."""
         self._seq += 1
         with open(os.path.join(self.dir, "tool_calls.jsonl"), "a") as file:
             file.write(
@@ -70,7 +74,7 @@ class RunContext:
     def record_event(self, record: Json) -> None:
         """Append one record of the model's session (driver events: init, assistant, user, result) to events.jsonl."""
         with open(os.path.join(self.dir, "events.jsonl"), "a") as file:
-            file.write(json.dumps(record, default=str) + "\n")
+            file.write(json.dumps({"t": round(time.time(), 3), **record}, default=str) + "\n")  # a record's own t wins
 
     def save_state(self) -> None:
         """Write state.json (atomically) with the current counters."""
@@ -89,7 +93,8 @@ class RunContext:
     def refuse(self, reason: str, tool: str, **fields: Any) -> None:
         """Count and log a refused call (nothing ran, nothing was charged)."""
         self.state["refused"][reason] = self.state["refused"].get(reason, 0) + 1
-        self.log("refused", tool=tool, reason=reason, **fields)
+        logger.info("refused %s: %s %s", tool, reason, fields or "")
+        self.record_audit("refused", tool=tool, reason=reason, **fields)
         self.save_state()
 
     @property
@@ -106,8 +111,9 @@ class RunContext:
     def finish(self) -> Json:
         """End of the run: export the final edit for the evaluator and close the kernel."""
         manifest = self.store.export_final(os.path.join(self.dir, "final"))
+        logger.info("final edit exported: %d tensors, state %s", len(manifest["tensors"]), manifest["state_hash"][:12])
         self.state["done"] = True
-        self.log(
+        self.record_audit(
             "finish", state_hash=manifest["state_hash"], tensors=[tensor["name"] for tensor in manifest["tensors"]]
         )
         self.save_state()

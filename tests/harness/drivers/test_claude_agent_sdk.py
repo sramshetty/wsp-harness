@@ -263,6 +263,31 @@ def turn(*tool_names, text="ok", subtype="success"):
     return [init_msg(), AssistantMessage(blocks, "m"), ResultMessage(subtype, 1, 1, False, 1, "s")]
 
 
+def test_turns_come_from_the_sdks_count_not_from_the_number_of_messages(run_context):
+    # Pins: the SDK sends thinking, text and tool call as separate messages; a query's turns are its reported num_turns.
+    messages = [
+        init_msg(),
+        AssistantMessage([TextBlock("thinking about it")], "m"),
+        AssistantMessage([ToolUseBlock("t0", "mcp__ws__python", {})], "m"),
+        AssistantMessage([TextBlock("done")], "m"),
+        ResultMessage("success", 1, 1, False, 2, "s"),
+    ]
+    driver = sdk_driver.ClaudeAgentSdkDriver(
+        run_context,
+        system_prompt="neutral",
+        working_dir=str(run_context.dir),
+        client_factory=lambda options: FakeClient([(None, messages)], []),
+    )
+
+    async def one_query():
+        await driver.open()
+        outcome = await driver.query("hi")
+        await driver.close()
+        return outcome
+
+    assert run(one_query()).turns == 2
+
+
 def test_the_driver_counts_turns_and_tool_use_and_maps_the_result_subtype(run_context):
     # Pins the Outcome: turns counted, tool use seen, a turn cap is not a failure, other non-success results are.
     cases = [

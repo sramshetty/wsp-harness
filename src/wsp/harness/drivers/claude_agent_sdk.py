@@ -13,6 +13,7 @@ Guarantees, each covered by a test or a Run 0 check:
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 
@@ -23,6 +24,8 @@ from typing import TYPE_CHECKING
 from collections.abc import Callable
 from typing import Any
 from wsp.types import Json
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from wsp.harness.context import RunContext
@@ -170,7 +173,9 @@ def build_options(
     async def gate(input_data: Any, tool_use_id: str | None, hook_context: Any) -> Any:
         name = input_data.get("tool_name")
         allowed = name in allowed_names(context)
-        context.log("audit_hook", tool=name, allowed=allowed)
+        context.record_audit("audit_hook", tool=name, allowed=allowed)
+        if not allowed:
+            logger.info("the hook denied the tool %s", name)
         if allowed:
             return {}
         return {
@@ -342,7 +347,8 @@ class ClaudeAgentSdkDriver(Driver):
             if event_record["type"] == "result":
                 subtype = event_record.get("subtype")
                 return Outcome(
-                    turns,
+                    event_record.get("num_turns")
+                    or turns,  # the SDK's own count: one turn is a model reply with its tool calls
                     used_tool,
                     capped=subtype == "error_max_turns",
                     failure=None if subtype in ("success", "error_max_turns") else f"result:{subtype}",

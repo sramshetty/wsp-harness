@@ -4,6 +4,7 @@ the sandbox sent, so the sandbox cannot point the parent at another file."""
 
 from __future__ import annotations
 
+import logging
 import os
 
 import numpy as np
@@ -11,6 +12,9 @@ import numpy as np
 from wsp.harness.state.edits import EditRefused, EditStore
 
 from wsp.types import Json
+
+
+logger = logging.getLogger(__name__)
 
 
 class EditBridge:
@@ -29,8 +33,15 @@ class EditBridge:
             if not isinstance(name, str) or "/" in name or name.startswith("."):
                 raise EditRefused(f"unknown tensor name {name!r}")
             proposal = np.load(os.path.join(self.proposals_dir, name + ".npy"), allow_pickle=False)
-            return self.store.save_edit(name, proposal)
+            try:
+                saved = self.store.save_edit(name, proposal)
+            except EditRefused as refusal:
+                logger.info("edit of %s refused: %s", name, refusal)
+                raise
+            logger.info("edit of %s saved (state %s)", name, self.store.state_hash()[:12])
+            return saved
         if method == "drop_edit":
             self.store.drop_edit(rpc_message["name"])
+            logger.info("edit of %s dropped (state %s)", rpc_message["name"], self.store.state_hash()[:12])
             return {"dropped": rpc_message["name"], "state_hash": self.store.state_hash()}
         raise ValueError(f"unknown rpc {method}")

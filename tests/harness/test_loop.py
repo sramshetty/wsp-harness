@@ -3,6 +3,7 @@ pins."""
 
 import asyncio
 import json
+import logging
 import os
 
 import pytest
@@ -143,6 +144,7 @@ def test_every_prompt_sent_to_the_agent_is_recorded_as_an_event(run_context):
         == driver.prompts
         == ["TASK"] + ["Continue."] * 2
     )
+    assert all(isinstance(event["t"], float) for event in events)  # every event carries a time
 
 
 def test_a_failed_query_ends_the_run_and_is_recorded(run_context):
@@ -184,3 +186,34 @@ def test_a_run_under_the_scripted_driver_writes_events_that_pass_the_audit(run_c
     report = audit_run(run_context.dir)
     assert report["ok"], report["issues"]
     assert report["info"]["tools_used"] == ["forward_pass", "python"]
+
+
+def test_the_loop_logs_its_progress_at_info_and_the_prompts_at_debug(run_context, caplog):
+    # Pins: run start, each query's end and the run's end are INFO lines; the prompt text is a DEBUG line.
+    caplog.set_level(logging.DEBUG, logger="wsp")
+    run(run_loop(run_context, FakeDriver([(None, text_turn())]), "TASK"))
+    by_level = {level: [r.getMessage() for r in caplog.records if r.levelno == level] for level in (10, 20, 40)}
+    assert any("run starts" in m for m in by_level[20]) and any("query ended: 1 turns" in m for m in by_level[20])
+    assert any("run ended: early_finish" in m for m in by_level[20])
+    assert any(m.startswith("prompt to the agent") and "TASK" in m for m in by_level[10]) and not by_level[40]
+
+
+def test_a_failed_query_is_an_error_line(run_context, caplog):
+    # Pins: a driver failure is logged at ERROR with its reason.
+    caplog.set_level(logging.DEBUG, logger="wsp")
+    driver = FakeDriver([(None, Outcome(1, False, failure="result:error_during_execution"))])
+    run(run_loop(run_context, driver, "TASK"))
+    assert any(r.levelno == 40 and "result:error_during_execution" in r.getMessage() for r in caplog.records)
+
+
+def test_a_crashing_driver_is_logged_with_its_traceback(run_context, caplog):
+    # Pins: an exception inside the loop is logged at ERROR with exc_info, then re-raised.
+    class Boom(FakeDriver):
+        async def query(self, prompt):
+            raise RuntimeError("the SDK crashed")
+
+    caplog.set_level(logging.DEBUG, logger="wsp")
+    with pytest.raises(RuntimeError):
+        run(run_loop(run_context, Boom([(None, text_turn())]), "TASK"))
+    crash = [r for r in caplog.records if r.levelno == 40 and "run loop failed" in r.getMessage()]
+    assert crash and crash[0].exc_info and "the SDK crashed" in str(crash[0].exc_info[1])

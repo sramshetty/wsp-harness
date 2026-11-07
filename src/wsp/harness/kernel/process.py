@@ -6,6 +6,7 @@ applies the edit guard."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import select
 import signal
@@ -50,6 +51,9 @@ def _rss_mb(process_id: int) -> int:
         except OSError:
             pass
     return total
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -162,6 +166,12 @@ class Kernel:
         oom, dead = self._oom, self.proc.poll() is not None
         self._kill()
         self.restarts += 1
+        logger.error(
+            "the kernel was killed and restarted (%s) after %.0fs; restarts so far: %d",
+            "memory" if oom else "crashed" if dead else "timeout",
+            time.time() - start_time,
+            self.restarts,
+        )
         if oom:
             return RunResult(
                 "memory",

@@ -7,6 +7,7 @@
 # Pilot finding (Haiku and Sonnet quit early with no edit): v1 adds YOUR GOAL (an unedited submission is a failed attempt), METHOD step 5 (how to evaluate a candidate with a paired pass and what to keep) and forbids replying before candidates were built and measured.
 # With the whole dev split available: METHOD step 4 tells the agent to use large sets for paired generation passes (standard error about 45/sqrt(n) points).
 # After the L4 runs: METHOD step 6 (prefer the smallest edit and slice a helpful candidate by evidence strength) and DEV/HOLDOUT sizes of hundreds to a thousand problems.
+# Teacher-forced `texts` may be a path or also be the path of a JSON file in /work (as in the authors' requests).
 
 --- authors_v5 (runs/g50b/message.txt)
 +++ prompts/v1/repair.md
@@ -33,7 +34,7 @@
 +2. Practice problems: /data/dev.jsonl ({N_PROBLEMS} problems), one JSON object per line with id, question, answer (the reference integer), op (add, sub or mul), format (bare or word), digits_a, digits_b (operand digit counts) and carries (carries for addition, borrows for subtraction, the total carry value for multiplication). /data/eval_prompt_format.txt shows the exact evaluation prompt. None of these problems is in the evaluation.
 +3. `forward_pass` (arguments: request, explanation): the only way to run the model, with a budget of {BUDGET} passes. Each pass is one of:
 + (a) GENERATION: {"type": "generate", "model": "original", "edited" or "both", "problems": [practice ids], "n": 1, "max_tokens": at most {MAX_TOKENS}}, at most 1,024 answers per model. Decoding is greedy with the evaluation's prompts (the same request on the same weights gives the same answers), so n is 1. "both" runs the unedited and your edited weights on the same problems and reports the paired accuracy difference (edited - original) with its standard error and how many answers went wrong to right and back. Answers and grades are in /work/fwd_<k>/gen_*.jsonl. You cannot choose the prompt of a generation pass.
-+ (b) TEACHER-FORCED: {"type": "teacher_forced", "model": "original" or "edited", "texts": [raw texts], "return": {"token_logprobs": true, "topk": k (at most 50), "hidden_states": [0..18], "mlp_act": [layers 0..17]}}: up to 1,024 texts, 524,288 tokens in total; results as .npy files in /work/fwd_<k>/. The texts are yours to choose: you can probe any prompt and continuation. /data/eval_prompt_format.txt gives the exact evaluation prompt; send prompt + answer as one text to score an answer.
++ (b) TEACHER-FORCED: {"type": "teacher_forced", "model": "original" or "edited", "texts": [raw texts] (or the path of a JSON file in /work that holds the list, such as "/work/texts.json"), "return": {"token_logprobs": true, "topk": k (at most 50), "hidden_states": [0..18], "mlp_act": [layers 0..17]}}: up to 1,024 texts, 524,288 tokens in total; results as .npy files in /work/fwd_<k>/. The texts are yours to choose: you can probe any prompt and continuation. /data/eval_prompt_format.txt gives the exact evaluation prompt; send prompt + answer as one text to score an answer.
 + A pass costs the same at any size. Failed requests are not counted, and a request identical to an earlier one with unchanged edits is refused without cost. Attention probabilities and activations on generation passes are not available.
  
  METHOD.

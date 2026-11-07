@@ -8,7 +8,10 @@ experimenter notices and can restart the conversation with a handoff (the agent'
 
 from __future__ import annotations
 
+import logging
 import os
+
+from wsp.harness.logs import shorten
 
 from typing import TYPE_CHECKING
 from wsp.types import Json
@@ -16,6 +19,8 @@ from wsp.types import Json
 if TYPE_CHECKING:
     from wsp.harness.context import RunContext
     from wsp.harness.drivers.base import Driver, Outcome
+
+logger = logging.getLogger(__name__)
 
 CLOSING = (
     "The session is closed and every tool is refused. Reply now, without a tool call: the edits that edited() reports "
@@ -65,7 +70,25 @@ async def run_loop(
 
     async def ask(text: str) -> Outcome:
         context.record_event({"type": "prompt", "text": text})  # what the agent was sent, for the transcript
-        return await driver.query(text)
+        logger.debug("prompt to the agent (%d chars): %s", len(text), shorten(text))
+        answer = await driver.query(text)
+        logger.info(
+            "query ended: %d turns, used_tool=%s, capped=%s, failure=%s",
+            answer.turns,
+            answer.used_tool,
+            answer.capped,
+            answer.failure,
+        )
+        if answer.failure:
+            logger.error("the query failed: %s", answer.failure)
+        return answer
+
+    logger.info(
+        "run starts: budget %s model calls, max_turns %s, handoff_after %s",
+        context.state["budget"],
+        max_turns,
+        handoff_after,
+    )
 
     notices = dict(notices or {})
     n_turns = sessions = 0
@@ -73,6 +96,7 @@ async def run_loop(
     ended: str | None = None
     while ended is None:
         sessions += 1
+        logger.info("conversation %d opened", sessions)
         await driver.open()
         try:
             outcome = await ask(prompt)
@@ -86,10 +110,12 @@ async def run_loop(
                 elif n_turns >= max_turns:  # the query ran out of turns and so has the run
                     context.state["turn_cap_reached"] = True
                     context.save_state()
+                    logger.info("the turn cap (%d) is reached: the session closes", max_turns)
                     closing = await ask(CLOSING)
                     n_turns += closing.turns
                     ended = context.closed_reason or "turn_cap"
                 elif context.closed_reason:  # the query ran out of turns while refused calls kept coming
+                    logger.info("session closed (%s) and the agent kept calling tools", context.closed_reason)
                     closing = await ask(CLOSING)
                     n_turns += closing.turns
                     ended = context.closed_reason
@@ -99,18 +125,31 @@ async def run_loop(
                 note = [text for turn, text in sorted(notices.items()) if turn <= n_turns]
                 for turn in [turn for turn in notices if turn <= n_turns]:
                     del notices[turn]
-                    context.log("notice", at_turn=turn)
+                    context.record_audit("notice", at_turn=turn)
+                    logger.info("experimenter notice delivered at turn %d", turn)
                 if note:
                     next_prompt = "NOTE FROM THE EXPERIMENTERS: " + " ".join(note) + "\n\n" + next_prompt
                 if handoff_after and turns_here >= handoff_after * sessions:
                     prompt = (
                         ("NOTE FROM THE EXPERIMENTERS: " + " ".join(note) + "\n\n") if note else ""
                     ) + handoff_message(first_prompt, context)
+                    logger.info("handoff after %d turns: a fresh conversation starts", turns_here)
                     break  # leave this conversation: a fresh one starts with the handoff
                 outcome = await ask(next_prompt)
                 n_turns += outcome.turns
+        except Exception:
+            logger.error("the run loop failed", exc_info=True)
+            raise
         finally:
             await driver.close()
+    logger.info(
+        "run ended: %s (passes %d/%d, %d turns, edited=%s)",
+        ended,
+        context.ledger.used,
+        context.state["budget"],
+        n_turns,
+        bool(context.store.edited()),
+    )
     return {
         "sessions": sessions,
         "assistant_turns": n_turns,

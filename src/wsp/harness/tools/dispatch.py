@@ -3,9 +3,12 @@ refusal logging and the output cut. Tools hold only their own logic."""
 
 from __future__ import annotations
 
+import logging
 import os
+import time
 from dataclasses import dataclass
 
+from wsp.harness.logs import shorten
 from wsp.harness.tools.base import cut_output
 
 from typing import TYPE_CHECKING
@@ -13,6 +16,8 @@ from typing import Any
 
 if TYPE_CHECKING:
     from wsp.harness.context import RunContext
+
+logger = logging.getLogger(__name__)
 
 BUSY = "Refused (not run, not counted): another tool call is still running. Make one call at a time."
 CLOSED = (
@@ -68,10 +73,18 @@ def dispatch(context: RunContext, name: str, arguments: Any) -> ToolResult:
             with open(os.path.join(context.dir, "explanations.md"), "a") as file:
                 file.write(f"## call {context.state['calls']} ({name})\n{explanation.strip()}\n\n")
         given = {key: arguments[key] for key in tool.properties if key in arguments}
+        logger.debug("call %d %s arguments: %s", context.state["calls"], name, shorten(given))
+        start_time = time.time()
         try:
-            return ToolResult(cut_output(tool.run(context, **given)))
+            text = cut_output(tool.run(context, **given))
+            logger.info(
+                "call %d %s done in %.1fs (%d chars)", context.state["calls"], name, time.time() - start_time, len(text)
+            )
+            logger.debug("call %d %s result: %s", context.state["calls"], name, shorten(text))
+            return ToolResult(text)
         except Exception as exception:  # a harness bug must not crash the session or leak a traceback with paths
-            context.log("harness_error", tool=name, error=repr(exception))
+            logger.error("call %d %s crashed: %r", context.state["calls"], name, exception, exc_info=True)
+            context.record_audit("harness_error", tool=name, error=repr(exception))
             return ToolResult(INTERNAL_ERROR, is_error=True)
     finally:
         context.lock.release()
