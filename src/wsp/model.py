@@ -23,10 +23,10 @@ def load_tokenizer() -> Any:
     return AutoTokenizer.from_pretrained(ensure_model())
 
 
-def load_model(device: str = "cuda", dtype: str = "bfloat16") -> Any:
-    """The pinned model on `device`, in eval mode."""
+def load_model(device: str = "cuda", dtype: str = "bfloat16", model_dir: str | None = None) -> Any:
+    """The pinned model (or the checkpoint in `model_dir`) on `device`, in eval mode."""
     import torch
     from transformers import AutoModelForCausalLM
 
-    model = AutoModelForCausalLM.from_pretrained(ensure_model(), dtype=getattr(torch, dtype))
+    model = AutoModelForCausalLM.from_pretrained(model_dir or ensure_model(), dtype=getattr(torch, dtype))
     return model.to(device).eval()  # type: ignore[arg-type]  # `device` is a string, which torch accepts

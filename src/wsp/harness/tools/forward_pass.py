@@ -13,6 +13,11 @@ from wsp.harness.tools.base import Tool
 from typing import TYPE_CHECKING
 from wsp.types import Json
 
+CLOSING_NOTE = (
+    "This was your last model call. The session is now closed and every tool is refused. Reply without a tool "
+    "call, with your final choice and report; the edits that edited() reports are submitted."
+)
+
 if TYPE_CHECKING:
     from wsp.harness.context import RunContext
 
@@ -76,11 +81,11 @@ class ForwardPassTool(Tool):
             edit_hash=context.store.state_hash(),
         )
         context.save_state()
-        return json.dumps(
-            {
-                **shown,
-                "pass": f"{context.ledger.used}/{context.state['budget']}",
-                "files_dir": f"/work/fwd_{call_index}",
-            },
-            sort_keys=True,
-        )
+        result = {
+            **shown,
+            "pass": f"{context.ledger.used}/{context.state['budget']}",
+            "files_dir": f"/work/fwd_{call_index}",
+        }
+        if context.closed_reason:
+            result["session"] = CLOSING_NOTE
+        return json.dumps(result, sort_keys=True)

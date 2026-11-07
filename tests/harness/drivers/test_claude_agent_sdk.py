@@ -340,10 +340,10 @@ def test_every_open_builds_a_fresh_client_and_close_exits_it(run_context):
 
 
 def test_a_full_run_through_the_loop_and_this_driver_passes_the_audit(run_context):
-    # Pins: the real loop on this driver asks for the final answer after the budget is spent; its events pass the audit.
+    # Pins: the real loop on this driver ends on the reply after the last pass; its events pass the audit.
     prompts = []
     spend = lambda: [forward(run_context, TF, WHY), forward(run_context, {**TF, "texts": ["other"]}, WHY)]
-    script = [(spend, turn("mcp__ws__forward_pass")), (None, turn(text="final report"))]
+    script = [(spend, turn("mcp__ws__forward_pass", text="final report"))]
     driver = sdk_driver.ClaudeAgentSdkDriver(
         run_context,
         system_prompt="neutral",
@@ -351,7 +351,7 @@ def test_a_full_run_through_the_loop_and_this_driver_passes_the_audit(run_contex
         client_factory=lambda options: FakeClient(script, prompts),
     )
     summary = run(run_loop(run_context, driver, "TASK"))
-    assert summary["ended"] == "final_answer" and run_context.ledger.remaining == 0
-    assert prompts[0] == "TASK" and prompts[-1].startswith("All 2 forward passes are used")
+    assert summary["ended"] == "budget_spent" and run_context.ledger.remaining == 0
+    assert prompts == ["TASK"]
     run_context.finish()
     assert audit_run(run_context.dir)["ok"], audit_run(run_context.dir)["issues"]

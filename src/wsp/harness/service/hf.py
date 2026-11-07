@@ -43,6 +43,7 @@ class HFService:
         batch_size: int = 32,
         tf_batch_tokens: int = 4096,
         mode: str = "prefill",
+        model_dir: str | None = None,
         log: Callable[..., None] = print,
     ) -> None:
         import torch
@@ -51,7 +52,8 @@ class HFService:
         self.torch, self.M, self.mode, self.device = torch, wsp_model, mode, device
         self.bs, self.tf_batch_tokens = batch_size, tf_batch_tokens
         self.tok = wsp_model.load_tokenizer()
-        self.orig, self.edit = wsp_model.load_model(device), wsp_model.load_model(device)
+        self.orig = wsp_model.load_model(device, model_dir=model_dir)
+        self.edit = wsp_model.load_model(device, model_dir=model_dir)
         self.items = {i["id"]: i for i in items}
         self._applied: dict[str, str] = {}  # name -> state-hash of the copy currently in self.edit
         log(f"HFService ready: {len(self.items)} practice items on {device}")

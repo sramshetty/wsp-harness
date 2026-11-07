@@ -159,6 +159,15 @@ def test_dispatch_refuses_an_unknown_tool_and_non_dict_arguments_are_empty(conte
     assert call(context, "echo", "not a dict").text.startswith("Refused (not run, not counted): explain")
 
 
+def test_a_closed_session_refuses_every_tool_free(context):
+    # Pins: once the turn cap closes the session, every call (known, unknown, explanation-free) is refused and not run.
+    context.state["turn_cap_reached"] = True
+    for name in ("echo", "free", "nope"):
+        result = call(context, name, {"text": "hi", "explanation": WHY})
+        assert result.text.startswith("Refused (not run, not counted): the session is closed")
+    assert context.state["refused"]["closed"] == 3 and context.state["calls"] == 0
+
+
 def test_dispatch_requires_a_real_explanation_and_tracks_the_streak(context):
     # Pins: short, missing or non-string explanations are refused free; the streak resets on an accepted call.
     for explanation in ("", "ok", None, 5):

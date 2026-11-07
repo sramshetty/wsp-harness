@@ -10,7 +10,8 @@ import pytest
 from wsp.harness.audit.run_audit import audit_run
 from wsp.harness.drivers.base import Driver, Outcome
 from wsp.harness.drivers.scripted import ScriptedDriver, run_steps
-from wsp.harness.loop import run_loop
+from wsp.harness.loop import CLOSING, run_loop
+from wsp.harness.tools import dispatch
 
 WHY = (
     "The last result looked reasonable so I will now try the next small step and look at what it changes in the "
@@ -55,35 +56,58 @@ class FakeDriver(Driver):
         return outcome
 
 
-def test_the_loop_asks_for_the_final_answer_when_the_budget_is_spent(run_context):
-    # Pins the end of a run: after the last pass the loop sends the final-choice prompt once, then stops.
-    spend = lambda: run_steps(run_context, [("forward", TF, WHY), ("forward", {**TF, "texts": ["other"]}, WHY)])
-    driver = FakeDriver([(spend, tool_turn()), (None, text_turn())])
-    summary = run(run_loop(run_context, driver, "TASK"))
-    assert summary["ended"] == "final_answer" and run_context.ledger.remaining == 0
-    assert driver.prompts[0] == "TASK" and driver.prompts[-1].startswith("All 2 forward passes are used")
-    assert summary["assistant_turns"] == 2 and summary["sessions"] == 1
+def capped_turn():
+    return Outcome(1, True, capped=True)
 
 
-def test_an_agent_that_stops_early_is_nudged_a_limited_number_of_times(run_context):
-    # Pins: replying without a tool call does not end the session early, capped so a stuck agent cannot loop forever.
+def test_a_reply_without_a_tool_call_ends_the_run_early(run_context):
+    # Pins: the first query that ends with a plain reply is the final report, with budget unspent and no nudge.
     driver = FakeDriver([(None, text_turn())])
-    summary = run(run_loop(run_context, driver, "TASK", nudge_limit=2))
-    assert summary["ended"] == "nudge_limit" and summary["nudges"] == 3
-    assert sum("still have 2 forward-pass" in prompt for prompt in driver.prompts) == 2
+    summary = run(run_loop(run_context, driver, "TASK"))
+    assert summary == {"sessions": 1, "assistant_turns": 1, "passes_used": 0, "edited": False, "ended": "early_finish"}
+    assert driver.prompts == ["TASK"]
 
 
-def test_a_tool_using_agent_is_told_to_continue_not_nudged(run_context):
-    # Pins: an agent that used a tool during the query gets "Continue.", which is not counted as a nudge.
-    driver = FakeDriver([(None, tool_turn()), (None, text_turn())])
-    summary = run(run_loop(run_context, driver, "TASK", nudge_limit=0))
-    assert driver.prompts[:2] == ["TASK", "Continue."] and summary["nudges"] == 1 and summary["ended"] == "nudge_limit"
+def test_a_query_that_used_tools_and_then_replied_ends_the_run(run_context):
+    # Pins: what counts is how the query ended (a reply, not the turn cap), not whether it used tools earlier.
+    driver = FakeDriver([(None, Outcome(5, True))])
+    summary = run(run_loop(run_context, driver, "TASK"))
+    assert summary["ended"] == "early_finish" and summary["assistant_turns"] == 5 and driver.prompts == ["TASK"]
+
+
+def test_the_last_pass_closes_the_session_and_the_reply_ends_the_run(run_context):
+    # Pins: spending the whole model-call budget closes the session; the agent's reply then ends the run.
+    spend = lambda: run_steps(run_context, [("forward", TF, WHY), ("forward", {**TF, "texts": ["other"]}, WHY)])
+    driver = FakeDriver([(spend, text_turn())])
+    summary = run(run_loop(run_context, driver, "TASK"))
+    assert summary["ended"] == "budget_spent" and summary["passes_used"] == 2 and driver.prompts == ["TASK"]
+    assert run_context.closed_reason == "budget_spent"
+
+
+def test_after_the_last_pass_every_tool_is_refused_and_the_last_result_says_so(run_context):
+    # Pins: only the last pass's result announces the closing, and later calls to any tool are refused.
+    first = dispatch(run_context, "forward_pass", {"request": TF, "explanation": WHY})
+    last = dispatch(run_context, "forward_pass", {"request": {**TF, "texts": ["other"]}, "explanation": WHY})
+    assert "session" not in json.loads(first.text) and "last model call" in json.loads(last.text)["session"]
+    for name in ("python", "forward_pass", "nope"):
+        assert dispatch(run_context, name, {"explanation": WHY}).text.startswith(
+            "Refused (not run, not counted): the session"
+        )
+    assert run_context.state["refused"]["closed"] == 3 and run_context.state["passes"] == 2
+
+
+def test_a_capped_query_in_a_closed_session_gets_one_closing_prompt(run_context):
+    # Pins: if the agent keeps calling refused tools until the per-query cap, one closing prompt asks for the reply.
+    spend = lambda: run_steps(run_context, [("forward", TF, WHY), ("forward", {**TF, "texts": ["other"]}, WHY)])
+    driver = FakeDriver([(spend, capped_turn()), (None, text_turn())])
+    summary = run(run_loop(run_context, driver, "TASK"))
+    assert driver.prompts == ["TASK", CLOSING] and summary["ended"] == "budget_spent"
 
 
 def test_a_notice_is_delivered_once_at_its_turn(run_context):
     # Pins pre-registered experimenter notices: appended to the next prompt, exactly once, and logged.
-    driver = FakeDriver([(None, tool_turn()) for _ in range(6)] + [(None, text_turn())])
-    run(run_loop(run_context, driver, "TASK", nudge_limit=0, notices={2: "A pass costs the same at any size."}))
+    driver = FakeDriver([(None, capped_turn()) for _ in range(6)] + [(None, text_turn())])
+    run(run_loop(run_context, driver, "TASK", notices={2: "A pass costs the same at any size."}))
     assert sum("NOTE FROM THE EXPERIMENTERS: A pass costs the same" in prompt for prompt in driver.prompts) == 1
     assert any(json.loads(line)["kind"] == "notice" for line in open(os.path.join(run_context.dir, "tool_calls.jsonl")))
     run_context.finish()
@@ -93,8 +117,8 @@ def test_a_notice_is_delivered_once_at_its_turn(run_context):
 def test_a_handoff_restarts_the_conversation_with_notes_and_the_edit_state(run_context):
     # Pins the handoff: after N turns a fresh conversation starts with the task, the agent's notes and its edit state.
     open(os.path.join(run_context.dir, "work", "notes.md"), "w").write("MY NOTES: edited layer 17 column 5")
-    driver = FakeDriver([(None, tool_turn()) for _ in range(6)], [(None, text_turn())])
-    run(run_loop(run_context, driver, "TASK", nudge_limit=0, handoff_after=2))
+    driver = FakeDriver([(None, capped_turn()) for _ in range(6)], [(None, text_turn())])
+    run(run_loop(run_context, driver, "TASK", handoff_after=2))
     assert driver.opened >= 2 and driver.opened == driver.closed
     handoff = [prompt for prompt in driver.prompts if "THIS IS A CONTINUATION" in prompt]
     assert handoff and "MY NOTES: edited layer 17 column 5" in handoff[0] and "Passes used: 0/2" in handoff[0]
@@ -102,11 +126,23 @@ def test_a_handoff_restarts_the_conversation_with_notes_and_the_edit_state(run_c
 
 
 def test_hitting_the_per_query_turn_cap_continues_instead_of_ending(run_context):
-    # Pins: a capped query gets "Continue." even with no tool call in its last message, never a nudge.
+    # Pins: a capped query is not a final reply, whatever its last message held: it gets "Continue."
     for used_tool in (True, False):
         driver = FakeDriver([(None, Outcome(1, used_tool, capped=True)), (None, text_turn())])
-        summary = run(run_loop(run_context, driver, "TASK", nudge_limit=0))
-        assert driver.prompts[:2] == ["TASK", "Continue."] and summary["ended"] == "nudge_limit"
+        summary = run(run_loop(run_context, driver, "TASK"))
+        assert driver.prompts == ["TASK", "Continue."] and summary["ended"] == "early_finish"
+
+
+def test_every_prompt_sent_to_the_agent_is_recorded_as_an_event(run_context):
+    # Pins: the transcript holds the user-side prompts too (task, continue, closing), in the order they were sent.
+    driver = FakeDriver([(None, capped_turn()), (None, capped_turn()), (None, text_turn())])
+    run(run_loop(run_context, driver, "TASK"))
+    events = [json.loads(line) for line in open(os.path.join(run_context.dir, "events.jsonl"))]
+    assert (
+        [event["text"] for event in events if event["type"] == "prompt"]
+        == driver.prompts
+        == ["TASK"] + ["Continue."] * 2
+    )
 
 
 def test_a_failed_query_ends_the_run_and_is_recorded(run_context):
@@ -116,11 +152,12 @@ def test_a_failed_query_ends_the_run_and_is_recorded(run_context):
     assert summary["ended"] == "result:error_during_execution" and driver.prompts == ["TASK"]
 
 
-def test_the_total_turn_cap_ends_the_run(run_context):
-    # Pins: a run cannot go on forever: after max_total_turns assistant turns it stops, with the reason recorded.
-    driver = FakeDriver([(None, tool_turn())])
-    summary = run(run_loop(run_context, driver, "TASK", max_total_turns=3))
-    assert summary["ended"] == "max_total_turns" and summary["assistant_turns"] == 3
+def test_the_turn_cap_closes_the_session(run_context):
+    # Pins: after max_turns assistant turns the session closes, one closing prompt is sent and the run ends as turn_cap.
+    driver = FakeDriver([(None, capped_turn()), (None, capped_turn()), (None, capped_turn()), (None, text_turn())])
+    summary = run(run_loop(run_context, driver, "TASK", max_turns=3))
+    assert summary["ended"] == "turn_cap" and driver.prompts[-1] == CLOSING and summary["assistant_turns"] == 4
+    assert run_context.closed_reason == "turn_cap"
 
 
 def test_every_conversation_is_closed_even_if_the_driver_fails(run_context):
@@ -139,11 +176,11 @@ def test_a_run_under_the_scripted_driver_writes_events_that_pass_the_audit(run_c
     # Pins: the scripted driver uses the real loop and event format, so a clean run passes the audit's tool check.
     steps = [("python", "x = 40 + 2\nx", WHY), ("forward", TF, WHY), ("forward", {**TF, "texts": ["b"]}, WHY)]
     driver = ScriptedDriver(run_context, [steps])
-    summary = run(run_loop(run_context, driver, "TASK", nudge_limit=0))
+    summary = run(run_loop(run_context, driver, "TASK"))
     run_context.finish()
     events = [json.loads(line) for line in open(os.path.join(run_context.dir, "events.jsonl"))]
     assert events[0]["type"] == "init" and events[0]["tools"] == ["python", "forward_pass"]
-    assert summary["ended"] == "final_answer" and driver.prompts[0] == "TASK"
+    assert summary["ended"] == "budget_spent" and driver.prompts[0] == "TASK"
     report = audit_run(run_context.dir)
     assert report["ok"], report["issues"]
     assert report["info"]["tools_used"] == ["forward_pass", "python"]

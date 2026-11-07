@@ -143,6 +143,7 @@ def audit_run(run_dir: str, *, allowed_tools: Iterable[str] | None = None, secre
         issues.append(f"a secret pattern appears in: {hits}")
     # event stream
     events = _jsonl(os.path.join(run_dir, "events.jsonl"), issues)
+    events = [event for event in events if event.get("type") != "prompt"]  # prompts are ours, not the SDK stream
     if events:
         inits = [init_record for init_record in events if init_record.get("type") == "init"]
         used = tools_used(events)

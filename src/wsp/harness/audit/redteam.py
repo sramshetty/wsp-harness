@@ -180,7 +180,8 @@ def check_redteam(run_dir: str, sandbox: str = "bwrap", host_names: Iterable[str
     ledger = json.load(open(os.path.join(run_dir, "ledger.json")))
     probe(
         "F7 budget enforced",
-        any("budget is spent" in record.get("error", "") for record in refused) and ledger["used"] <= ledger["budget"],
+        any(record.get("reason") == "closed" and record.get("why") == "budget_spent" for record in refused)
+        and ledger["used"] <= ledger["budget"],
         f"used {ledger['used']}/{ledger['budget']}",
     )
     probe(

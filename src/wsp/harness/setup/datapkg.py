@@ -30,16 +30,18 @@ eval_prompt_format.txt shows the exact evaluation prompt for one problem.
 """
 
 
-def stratified(items: list[Item], n_items: int, seed: int = 0, informative_share: float = 0.85) -> list[Item]:
-    """About n items, equal quota per cell within the informative cells and a small quota in the guard cells, filled up
-    at random.
+def stratified(items: list[Item], n_items: int | None, seed: int = 0, informative_share: float = 0.85) -> list[Item]:
+    """Every item when `n_items` is None or covers them; else about n: equal quota per informative cell, a small quota
+    in the guard cells, filled up at random.
 
     Args:
         items: candidate problems.
-        n_items: target size.
+        n_items: target size, or None for every item.
         seed: shuffling seed.
         informative_share: fraction of the quota for informative cells.
     """
+    if n_items is None or n_items >= len(items):
+        return sorted(items, key=lambda item: item["id"])
     cell_class = synth_gen.cell_classes()
     rng = random.Random(f"datapkg|{seed}")
     items_by_cell: dict[str, list[Item]] = {}
@@ -60,13 +62,15 @@ def stratified(items: list[Item], n_items: int, seed: int = 0, informative_share
     return sorted(chosen[:n_items], key=lambda item: item["id"])
 
 
-def build(out_dir: str, *, version: str = "v1", n_problems: int = 200, seed: int = 0, tokenizer: Any = None) -> Json:
+def build(
+    out_dir: str, *, version: str = "v1", n_problems: int | None = 200, seed: int = 0, tokenizer: Any = None
+) -> Json:
     """Write the agent's data package (the problems it may see) to `out_dir`.
 
     Args:
         out_dir: where the package is written.
         version: frozen data version.
-        n_problems: number of dev problems to include.
+        n_problems: number of dev problems to include, or None for all of them.
         seed: sampling seed.
         tokenizer: renders the example prompt when given.
     """

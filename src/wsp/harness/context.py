@@ -92,6 +92,13 @@ class RunContext:
         self.log("refused", tool=tool, reason=reason, **fields)
         self.save_state()
 
+    @property
+    def closed_reason(self) -> str | None:
+        """Why the session is closed (all tools refused): the model-call budget is spent or the turn cap was reached."""
+        if self.ledger.remaining <= 0:
+            return "budget_spent"
+        return "turn_cap" if self.state.get("turn_cap_reached") else None
+
     def explained(self, explanation: object) -> bool:
         """True when `explanation` meets the minimum word count."""
         return isinstance(explanation, str) and len(explanation.split()) >= self.min_words

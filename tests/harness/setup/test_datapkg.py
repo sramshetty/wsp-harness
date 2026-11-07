@@ -93,3 +93,12 @@ def test_the_prompt_example_is_the_evaluation_prompt_shape(data_package):
     # Pins: eval_prompt_format.txt shows the chat-template string the model receives, so the agent can build probes.
     prompt_text = open(os.path.join(data_package, "eval_prompt_format.txt")).read()
     assert "<start_of_turn>user" in prompt_text and "<start_of_turn>model" in prompt_text
+
+
+def test_no_size_limit_gives_the_whole_dev_split_and_still_no_hidden_item(tmp_path):
+    # Pins: n_problems=None packages every dev problem (sorted by id) and the leak check still passes on it.
+    datapkg.build(str(tmp_path / "all"), n_problems=None, seed=0)
+    ids = [json.loads(line)["id"] for line in open(tmp_path / "all" / "dev.jsonl")]
+    dev_ids = sorted(item["id"] for item in synth_data.load("v1", "dev"))
+    assert ids == dev_ids
+    assert datapkg.verify_package(str(tmp_path / "all"))

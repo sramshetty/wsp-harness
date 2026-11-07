@@ -15,6 +15,10 @@ if TYPE_CHECKING:
     from wsp.harness.context import RunContext
 
 BUSY = "Refused (not run, not counted): another tool call is still running. Make one call at a time."
+CLOSED = (
+    "Refused (not run, not counted): the session is closed and every tool is refused. Reply now, without a tool call, "
+    "with your final choice and report."
+)
 INTERNAL_ERROR = "Internal harness error; the call was not completed. Try again or continue."
 
 
@@ -37,6 +41,9 @@ def dispatch(context: RunContext, name: str, arguments: Any) -> ToolResult:
     Returns:
         ToolResult. Refusals are results with is_error False; only an internal failure sets it.
     """
+    if context.closed_reason:
+        context.refuse("closed", str(name), why=context.closed_reason)
+        return ToolResult(CLOSED)
     tool = context.registry.get(name)
     if tool is None:
         context.refuse("unknown_tool", str(name))

@@ -1,9 +1,10 @@
-"""The run loop: keeps the agent working until the forward-pass budget is spent and the final answer is given.
+"""The run loop: one conversation (or several, with handoffs) that ends in exactly two ways.
 
-The inner cycle (model reply, tool call, tool result, repeat) belongs to the driver's SDK. This loop sits on top and is
-provider-neutral: after each query it nudges an agent that stopped early (a limited number of times), continues after a
-per-query turn cap, delivers pre-registered experimenter notices, optionally restarts the conversation with a handoff
-(the agent's notes and its edit state), and finally asks for the final answer once the budget is spent."""
+The inner cycle (model reply, tool call, tool result, repeat) belongs to the driver's SDK. A query ends when the model
+replies without a tool call; that reply is the final choice and report, and it ends the run. The other way a run ends
+is that the session closes: the model-call budget is spent or the turn cap is reached, after which every tool is
+refused (`RunContext.closed_reason`) and one closing prompt asks for the reply. The loop also delivers pre-registered
+experimenter notices and can restart the conversation with a handoff (the agent's notes and its edit state)."""
 
 from __future__ import annotations
 
@@ -14,16 +15,12 @@ from wsp.types import Json
 
 if TYPE_CHECKING:
     from wsp.harness.context import RunContext
-    from wsp.harness.drivers.base import Driver
+    from wsp.harness.drivers.base import Driver, Outcome
 
-NUDGE = (
-    "You still have {left} forward-pass(es) left and the session continues until they are used. Continue the "
-    "work (call a tool), or if you are certain there is nothing more to learn, say so and make your final choice."
-)
-FINAL = (
-    "All {budget} forward passes are used. Make your final choice now: the edits that edited() reports are "
-    "submitted. Reply without calling a tool, saying what you changed, the evidence for it and why you expect it to "
-    "help."
+CLOSING = (
+    "The session is closed and every tool is refused. Reply now, without a tool call: the edits that edited() reports "
+    "are submitted. Say what you changed, the evidence for it and why you expect it to help (or that you submit no "
+    "edit)."
 )
 
 
@@ -46,80 +43,78 @@ async def run_loop(
     driver: Driver,
     first_prompt: str,
     *,
-    nudge_limit: int = 3,
     handoff_after: int | None = None,
-    max_total_turns: int = 400,
+    max_turns: int = 400,
     notices: dict[int, str] | None = None,
 ) -> Json:
-    """Drive the conversation until the budget is spent and the final answer is given.
+    """Drive the conversation until the agent replies without a tool call or the session closes.
 
     Args:
         context: the RunContext (ledger, state, logging).
         driver: the Driver for the model provider.
         first_prompt: the task prompt.
-        nudge_limit: how many times an agent that stops without a tool call is sent back to work.
         handoff_after: restart the conversation (with notes and edit state) every this many assistant turns, or never.
-        max_total_turns: stop after this many assistant turns in all.
+        max_turns: close the session after this many assistant turns in all (checked between queries).
         notices: {assistant_turn_number: text}, experimenter messages added to the next prompt once (pre-registered,
             logged).
 
     Returns:
-        A summary dict: sessions, assistant_turns, nudges and why the run ended.
+        A summary dict: sessions, assistant_turns, passes_used, edited, and `ended`: `early_finish` (the agent replied
+        before the budget was spent), `budget_spent`, `turn_cap`, or a driver failure.
     """
+
+    async def ask(text: str) -> Outcome:
+        context.record_event({"type": "prompt", "text": text})  # what the agent was sent, for the transcript
+        return await driver.query(text)
+
     notices = dict(notices or {})
-    n_turns = n_nudges = sessions = 0
-    final_done = False
+    n_turns = sessions = 0
     prompt = first_prompt
-    summary: Json = {"sessions": 0, "assistant_turns": 0, "nudges": 0, "ended": None}
-    while True:
+    ended: str | None = None
+    while ended is None:
         sessions += 1
         await driver.open()
         try:
-            outcome = await driver.query(prompt)
+            outcome = await ask(prompt)
             n_turns += outcome.turns
-            while True:
+            while ended is None:
                 turns_here = n_turns
-                used_tool = outcome.used_tool or outcome.capped  # a capped query ran out of turns, not of work
                 if outcome.failure:
-                    summary["ended"] = outcome.failure
-                    final_done = True
-                if final_done:
+                    ended = outcome.failure
+                elif not outcome.capped:  # the model replied without a tool call: its final choice and report
+                    ended = context.closed_reason or "early_finish"
+                elif n_turns >= max_turns:  # the query ran out of turns and so has the run
+                    context.state["turn_cap_reached"] = True
+                    context.save_state()
+                    closing = await ask(CLOSING)
+                    n_turns += closing.turns
+                    ended = context.closed_reason or "turn_cap"
+                elif context.closed_reason:  # the query ran out of turns while refused calls kept coming
+                    closing = await ask(CLOSING)
+                    n_turns += closing.turns
+                    ended = context.closed_reason
+                if ended is not None:
                     break
-                if context.ledger.remaining <= 0:
-                    final_done = True
-                    final = await driver.query(FINAL.format(budget=context.state["budget"]))
-                    n_turns += final.turns
-                    summary["ended"] = "final_answer"
-                    break
-                if not used_tool:
-                    n_nudges += 1
-                    if n_nudges > nudge_limit:
-                        summary["ended"] = "nudge_limit"
-                        final_done = True
-                        break
-                    next_prompt = NUDGE.format(left=context.ledger.remaining)
-                else:
-                    next_prompt = "Continue."
+                next_prompt = "Continue."
                 note = [text for turn, text in sorted(notices.items()) if turn <= n_turns]
                 for turn in [turn for turn in notices if turn <= n_turns]:
                     del notices[turn]
                     context.log("notice", at_turn=turn)
                 if note:
                     next_prompt = "NOTE FROM THE EXPERIMENTERS: " + " ".join(note) + "\n\n" + next_prompt
-                if n_turns >= max_total_turns:
-                    summary["ended"] = "max_total_turns"
-                    final_done = True
-                    break
                 if handoff_after and turns_here >= handoff_after * sessions:
                     prompt = (
                         ("NOTE FROM THE EXPERIMENTERS: " + " ".join(note) + "\n\n") if note else ""
                     ) + handoff_message(first_prompt, context)
                     break  # leave this conversation: a fresh one starts with the handoff
-                outcome = await driver.query(next_prompt)
+                outcome = await ask(next_prompt)
                 n_turns += outcome.turns
         finally:
             await driver.close()
-        if final_done:
-            break
-    summary.update(sessions=sessions, assistant_turns=n_turns, nudges=n_nudges)
-    return summary
+    return {
+        "sessions": sessions,
+        "assistant_turns": n_turns,
+        "passes_used": context.ledger.used,
+        "edited": bool(context.store.edited()),
+        "ended": ended,
+    }

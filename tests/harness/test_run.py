@@ -87,7 +87,7 @@ def test_a_whole_scripted_session(tool_server):
         ],
     )
     results = [result for _, result in script_results]
-    assert results[0] == "42" and "Refused (free): identical" in results[2] and "budget is spent" in results[6]
+    assert results[0] == "42" and "Refused (free): identical" in results[2] and "the session is closed" in results[6]
     assert (
         json.loads(results[1])["pass"] == "1/3"
         and json.loads(results[4])["pass"] == "2/3"
