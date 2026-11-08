@@ -11,9 +11,43 @@ class FakeService:
     """Deterministic stand-in with the real service's call shape: summaries depend on the request and the edit state,
     files are written to out_dir."""
 
+    device = "cpu"
+    D_MODEL = 16  # activations of the synthetic interpretation files
+    VOCAB = 50
+
     def __init__(self, delay=0.0):
         self.delay = delay
         self.calls = []
+        self.fail_capture = False
+        self.captures = []
+
+    # ---- what the interpretation tools need
+    def capture(self, which, texts, layers, sites, store):
+        import torch
+
+        self.captures.append((which, tuple(texts), tuple(layers), tuple(sites)))
+        if self.fail_capture:
+            raise RuntimeError("the GPU ran out of memory")
+        token_ids = [[2, 2] + [3 + ord(character) % 40 for character in text] for text in texts]
+        shift = 0.1 * len(store.edited()) if which == "edited" else 0.0  # edits change the activations a little
+        activations = {}
+        for layer in layers:
+            for site in sites:
+                tensors = []
+                for ids in token_ids:
+                    seed = hash((site, layer, tuple(ids))) % (2**31)
+                    generator = torch.Generator().manual_seed(seed)
+                    tensors.append(torch.randn(len(ids), self.D_MODEL, generator=generator) + shift)
+                activations[(site, layer)] = tensors
+        return token_ids, activations
+
+    def unembedding(self):
+        import torch
+
+        return torch.randn(self.VOCAB, self.D_MODEL, generator=torch.Generator().manual_seed(7))
+
+    def decode_tokens(self, token_ids):
+        return [f"<{token_id}>" for token_id in token_ids]
 
     def run(self, request, store, out_dir, call_index):
         import time
@@ -80,3 +114,66 @@ class FakeService:
             "model": request["model"],
             **one(base_acc + (0.002 * n_edit if request["model"] == "edited" else 0)),
         }
+
+
+def make_scope_artifacts(root, layers=(1, 2), width=32, d_model=16, reference=True):
+    """Write a tiny artifact folder (an SAE and a skip-transcoder per layer, random weights) with a real manifest."""
+    import torch
+    from safetensors.torch import save_file
+
+    from wsp.harness.interp.artifacts import sha256_file
+
+    os.makedirs(root, exist_ok=True)
+    generator = torch.Generator().manual_seed(0)
+    entries = []
+    for kind in ("sae", "transcoder"):
+        for layer in layers:
+            directory = f"{kind}_layer_{layer}"
+            os.makedirs(os.path.join(root, directory), exist_ok=True)
+            tensors = {
+                "w_enc": torch.randn(d_model, width, generator=generator) * 0.3,
+                "w_dec": torch.randn(width, d_model, generator=generator) * 0.3,
+                "b_enc": torch.randn(width, generator=generator) * 0.1,
+                "b_dec": torch.randn(d_model, generator=generator) * 0.1,
+                "threshold": torch.full((width,), 0.05),
+            }
+            if kind == "transcoder":
+                tensors["affine_skip_connection"] = torch.randn(d_model, d_model, generator=generator) * 0.1
+            save_file(tensors, os.path.join(root, directory, "params.safetensors"))
+            hook_in = (
+                f"model.layers.{layer}.output"
+                if kind == "sae"
+                else f"model.layers.{layer}.pre_feedforward_layernorm.output"
+            )
+            hook_out = (
+                f"model.layers.{layer}.output"
+                if kind == "sae"
+                else f"model.layers.{layer}.post_feedforward_layernorm.output"
+            )
+            json.dump({"width": width, "model_name": "fake"}, open(os.path.join(root, directory, "config.json"), "w"))
+            entries.append(
+                {
+                    "kind": kind,
+                    "layer": layer,
+                    "width": width,
+                    "l0": "medium",
+                    "skip": kind == "transcoder",
+                    "hook_in": hook_in,
+                    "hook_out": hook_out,
+                    "directory": directory,
+                    "sha256": {
+                        name: sha256_file(os.path.join(root, directory, name))
+                        for name in ("params.safetensors", "config.json")
+                    },
+                    **(
+                        {"reference": {"explained_variance": 0.9, "relative_error": 0.2, "mean_active_features": 5.0}}
+                        if reference
+                        else {}
+                    ),
+                }
+            )
+    json.dump(
+        {"model_id": "fake/model", "source_revision": "abc", "entries": entries},
+        open(os.path.join(root, "manifest.json"), "w"),
+    )
+    return root

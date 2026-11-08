@@ -37,6 +37,22 @@ class ForwardPassService(Protocol):
         """Run one validated request against the edit store's current state and return its summary."""
         ...
 
+    device: str
+
+    def capture(
+        self, which: str, texts: list[str], layers: list[int], sites: list[str], store: Any
+    ) -> tuple[list[list[int]], dict[tuple[str, int], list[Any]]]:
+        """Token ids of each text and its activations at (site, layer), from the original or the edited model."""
+        ...
+
+    def unembedding(self) -> Any:
+        """The token embedding matrix [vocab, d_model] as float32."""
+        ...
+
+    def decode_tokens(self, token_ids: list[int]) -> list[str]:
+        """The text of each token id."""
+        ...
+
 
 def _ints(values: Any, lowest: int, highest: int, field_name: str) -> list[int]:
     if not isinstance(values, list) or not all(

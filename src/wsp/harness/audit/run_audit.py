@@ -20,7 +20,17 @@ from wsp.harness.kernel.runtime import stnp
 from collections.abc import Iterable
 from wsp.types import Json
 
-KINDS = {"python", "forward", "refused", "edit_hash", "finish", "audit_hook", "notice", "harness_error"}
+CHARGED_KINDS = {"forward", "scope"}  # records of calls that ran the model and cost one unit
+KINDS = {
+    "python",
+    "refused",
+    "edit_hash",
+    "finish",
+    "audit_hook",
+    "notice",
+    "harness_error",
+    "artifacts",
+} | CHARGED_KINDS
 SECRET = re.compile(r"sk-ant-[A-Za-z0-9_\-]{16,}|CLAUDE_CODE_OAUTH_TOKEN\s*[=:]\s*\S{8,}")
 
 
@@ -81,8 +91,8 @@ def audit_run(run_dir: str, *, allowed_tools: Iterable[str] | None = None, secre
         issues.append(f"unknown record kinds in tool_calls.jsonl: {unknown}")
     # ledger vs requests
     ledger = json.load(open(os.path.join(run_dir, "ledger.json")))
-    ok_fwd = [call for call in calls if call.get("kind") == "forward" and call.get("status") == "ok"]
-    done = glob.glob(os.path.join(run_dir, "requests", "fwd_*.done.json"))
+    ok_fwd = [call for call in calls if call.get("kind") in CHARGED_KINDS and call.get("status") == "ok"]
+    done = glob.glob(os.path.join(run_dir, "requests", "*.done.json"))
     info.update(passes=ledger["used"], forward_ok=len(ok_fwd), done_files=len(done))
     if not (ledger["used"] == len(ok_fwd) == len(done) == len(ledger["committed"])):
         issues.append(

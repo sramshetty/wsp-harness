@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from wsp.types import Json
 
 if TYPE_CHECKING:
+    from wsp.harness.interp.artifacts import ScopeArtifacts
     from wsp.harness.kernel.sandbox import Launcher
     from wsp.harness.service.requests import FeedbackPolicy, ForwardPassService
 
@@ -40,6 +41,7 @@ def build_run(
     max_runs: int = 300,
     min_explanation_words: int = 8,
     allow_unsafe_launcher: bool = False,
+    artifacts: ScopeArtifacts | None = None,
 ) -> RunContext:
     """Assemble one run and return its RunContext.
 
@@ -59,6 +61,7 @@ def build_run(
         max_runs: how many code runs the agent may make.
         min_explanation_words: the shortest explanation a call may carry.
         allow_unsafe_launcher: required to use the unconfined plain launcher (tests and development only).
+        artifacts: the verified interpretation files; required if any offered tool reads them (`requires_artifacts`).
     """
     if launcher is launch_plain and not allow_unsafe_launcher:
         raise RuntimeError(
@@ -77,7 +80,10 @@ def build_run(
     )
     kernel = Kernel(spec, launcher, bridge, timeout=timeout, mem_mb=mem_mb, max_runs=max_runs)
     registry = ToolRegistry(default_tools(policy) if tools is None else tools)
-    return RunContext(
+    needing = [tool.name for tool in registry if tool.requires_artifacts]
+    if needing and artifacts is None:
+        raise ValueError(f"the tools {needing} read the interpretation artifacts, but none were given")
+    context = RunContext(
         run_dir,
         base=base,
         store=store,
@@ -89,4 +95,14 @@ def build_run(
         caps=caps,
         budget=budget,
         min_explanation_words=min_explanation_words,
+        artifacts=artifacts,
     )
+    if artifacts is not None:  # what the run was given, so the record says exactly which files were readable
+        context.record_audit(
+            "artifacts",
+            root=artifacts.root,
+            model_id=artifacts.model_id,
+            source_revision=artifacts.manifest.get("source_revision"),
+            files=artifacts.file_hashes(),
+        )
+    return context

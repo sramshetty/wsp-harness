@@ -58,6 +58,26 @@ class HFService:
         self._applied: dict[str, str] = {}  # name -> state-hash of the copy currently in self.edit
         log(f"HFService ready: {len(self.items)} practice items on {device}")
 
+    # ---- activations for the interpretation tools
+    def capture(
+        self, which: str, texts: list[str], layers: list[int], sites: list[str], store: EditView
+    ) -> tuple[list[list[int]], dict[tuple[str, int], list[Any]]]:
+        """Token ids of each text and its activations at the given sites and layers (original or edited copy)."""
+        from wsp.harness.interp.capture import capture_activations
+
+        token_ids = self._tokenize(texts)
+        if which == "edited":
+            self.sync(store)
+        return token_ids, capture_activations(self._model(which), token_ids, layers, sites, self.device)
+
+    def unembedding(self) -> Any:
+        """The (tied) token embedding matrix [vocab, 640] as float32, used to read a direction as a token preference."""
+        return self.orig.model.embed_tokens.weight.detach().float()
+
+    def decode_tokens(self, token_ids: list[int]) -> list[str]:
+        """The text of each token id."""
+        return [self.tok.decode([token_id]) for token_id in token_ids]
+
     # ---- keeping the edit copy in sync with the agent's edits
     def sync(self, store: EditView) -> None:
         """Load the store's current edits into the edited copy."""

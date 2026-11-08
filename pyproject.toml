@@ -28,6 +28,9 @@ dev = [
     "ruff>=0.17.3",
     "tabulate>=0.10.0",
 ]
+interp = [
+    "sae-lens>=6.55.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -37,7 +40,7 @@ build-backend = "hatchling.build"
 packages = ["src/wsp"]
 
 [tool.uv]
-default-groups = ["dev"]
+default-groups = ["dev", "agent"]  # a plain `uv sync` keeps the Claude Agent SDK; `--group interp` adds SAELens
 conflicts = []
 
 # Style: ruff format, 120 columns. Lint: pyflakes, syntax errors, and line length (E501) for comments and docstrings the formatter cannot wrap.

@@ -15,6 +15,7 @@ from typing import Any
 from wsp.types import Json
 
 if TYPE_CHECKING:
+    from wsp.harness.interp.artifacts import ScopeArtifacts
     from wsp.harness.kernel import Kernel
     from wsp.harness.service.requests import ForwardPassService
     from wsp.harness.state.edits import BaseWeights, EditStore
@@ -42,11 +43,13 @@ class RunContext:
         caps: Json,
         budget: int,
         min_explanation_words: int = 8,
+        artifacts: ScopeArtifacts | None = None,
     ) -> None:
         self.dir = os.path.abspath(run_dir)
         self.base, self.store, self.ledger, self.kernel = base, store, ledger, kernel
         self.service, self.registry, self.dev_ids, self.caps = service, registry, set(dev_ids), caps
         self.min_words = min_explanation_words
+        self.artifacts = artifacts  # the interpretation files (None in the basic condition)
         self.lock = threading.Lock()  # one tool call at a time
         self._seq = 0
         self.state: Json = {

@@ -6,8 +6,10 @@ from __future__ import annotations
 from wsp.harness.tools.base import Tool
 from wsp.harness.tools.dispatch import ToolResult, dispatch
 from wsp.harness.tools.forward_pass import ForwardPassTool
-from wsp.harness.tools.python_tool import PythonTool
+from wsp.harness.tools.python import PythonTool
 from wsp.harness.tools.registry import ToolRegistry
+from wsp.harness.tools.sae import SaeTool
+from wsp.harness.tools.transcoder import TranscoderTool
 
 from typing import TYPE_CHECKING
 
@@ -20,4 +22,20 @@ def default_tools(policy: FeedbackPolicy | None = None) -> list[Tool]:
     return [PythonTool(), ForwardPassTool(policy)]
 
 
-__all__ = ["ForwardPassTool", "PythonTool", "Tool", "ToolRegistry", "ToolResult", "default_tools", "dispatch"]
+def interpretation_tools() -> list[Tool]:
+    """The two read-only interpretation tools of the interpretability condition (they need `context.artifacts`)."""
+    return [SaeTool(), TranscoderTool()]
+
+
+__all__ = [
+    "ForwardPassTool",
+    "PythonTool",
+    "SaeTool",
+    "Tool",
+    "ToolRegistry",
+    "ToolResult",
+    "TranscoderTool",
+    "default_tools",
+    "dispatch",
+    "interpretation_tools",
+]

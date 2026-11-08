@@ -6,7 +6,7 @@ import os
 import pytest
 
 from wsp.harness.tools import dispatch
-from wsp.harness.tools import forward_pass as forward_pass_module
+from wsp.harness.tools.utils import texts as texts_module
 
 WHY = "I will read my texts from a file in the work folder and look at the log-probabilities it returns."
 
@@ -61,6 +61,6 @@ def test_a_missing_or_malformed_file_is_refused_without_echoing_content(run_cont
 
 def test_an_oversized_file_is_refused_before_it_is_read(run_context, work_dir, monkeypatch):
     # Pins: the size cap applies to the file on disk.
-    monkeypatch.setattr(forward_pass_module, "MAX_TEXTS_FILE_BYTES", 10)
+    monkeypatch.setattr(texts_module, "MAX_TEXTS_FILE_BYTES", 10)
     json.dump(["x" * 100], open(os.path.join(work_dir, "big.json"), "w"))
     assert "larger than" in ask(run_context, "/work/big.json")

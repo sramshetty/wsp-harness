@@ -36,6 +36,7 @@ class Tool(ABC):
     properties: dict
     required: tuple = ()
     needs_explanation: bool = True
+    requires_artifacts: bool = False  # True for tools that read the interpretation artifacts (`context.artifacts`)
 
     def input_schema(self) -> Json:
         """JSON schema of the tool's arguments."""
