@@ -22,9 +22,13 @@ class TranscoderTool(ScopeTool):
         "this approximate). Actions: `list`, `feature_info` (the tokens a feature raises and lowers; its vectors "
         "in /work) and `decode` (turn chosen features and values back into an MLP-output vector, without the skip"
         " path) are free; `features` (top features at chosen positions, with the error of the prediction of the "
-        "real MLP output), `encode` (every active feature at chosen positions, written to /work) and `fidelity` "
-        "(per-layer prediction quality) run the model and cost one model call each. It only approximates the MLP,"
-        " so read the error it reports. It never changes weights; what to edit is your decision."
+        "real MLP output), `encode` (every active feature at chosen positions, written to /work; several "
+        "`layers` in one call) and `fidelity` (per-layer prediction quality) run the model and cost one model "
+        "call each. It only approximates the MLP,"
+        " so read the error it reports. To turn a feature into an edit, add a rank-1 term u v^T to `down_proj`, "
+        "with u the corrected decoder direction and v a vector over the 2,048 hidden units whose product with the "
+        "hidden state follows the feature; it must be large enough to survive bfloat16 rounding. It never changes "
+        "weights; what to edit is your decision."
     )
 
     def sites(self) -> tuple[str, str]:

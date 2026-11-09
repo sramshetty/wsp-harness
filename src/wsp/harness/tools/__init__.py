@@ -6,6 +6,7 @@ from __future__ import annotations
 from wsp.harness.tools.base import Tool
 from wsp.harness.tools.dispatch import ToolResult, dispatch
 from wsp.harness.tools.forward_pass import ForwardPassTool
+from wsp.harness.tools.lora import LoraTool
 from wsp.harness.tools.python import PythonTool
 from wsp.harness.tools.registry import ToolRegistry
 from wsp.harness.tools.sae import SaeTool
@@ -27,8 +28,14 @@ def interpretation_tools() -> list[Tool]:
     return [SaeTool(), TranscoderTool()]
 
 
+def lora_tools() -> list[Tool]:
+    """The low-rank edit tool of the LoRA condition (no artifacts needed)."""
+    return [LoraTool()]
+
+
 __all__ = [
     "ForwardPassTool",
+    "LoraTool",
     "PythonTool",
     "SaeTool",
     "Tool",
@@ -38,4 +45,5 @@ __all__ = [
     "default_tools",
     "dispatch",
     "interpretation_tools",
+    "lora_tools",
 ]

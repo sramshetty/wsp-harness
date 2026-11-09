@@ -26,6 +26,7 @@ FORBIDDEN = {
     "model.embed_tokens.weight": "the embedding / output matrix (tied)",
     "lm_head.weight": "the output matrix (tied to the embedding)",
 }
+MAX_LORA_RANK = 256
 EMPTY_STATE = hashlib.sha256(b"").hexdigest()
 
 
@@ -167,6 +168,58 @@ class EditStore:
         self._export(name)
         record = self._log("save", name, stnp.sha256_bits(bits))
         return {"name": name, "changed_entries": int((bits != base_bits).sum()), "state_hash": record["state_hash"]}
+
+    def save_low_rank(self, name: str, a_factor: Any, b_factor: Any, scale: float = 1.0) -> Json:
+        """Guard and store `original + scale * (b_factor @ a_factor)` for the 2-D tensor `name`, replacing any earlier
+        edit of it; raises if refused.
+
+        Args:
+            name: a 2-D tensor of the model.
+            a_factor: [rank, in_features].
+            b_factor: [out_features, rank].
+            scale: multiplier on the product.
+
+        Returns:
+            The save_edit record plus the rank, the relative size of the change and the cosine between the intended
+            change and the one that survived rounding to bfloat16 (1 = exact; low when the change is too small).
+        """
+        if name not in self.base.names() or len(self.base.shape(name)) != 2:
+            raise EditRefused(f"low-rank refused: {name!r} is not a 2-D tensor of the model")
+        out_features, in_features = self.base.shape(name)
+        a_array, b_array = (np.asarray(factor, dtype=np.float32) for factor in (a_factor, b_factor))
+        if a_array.ndim != 2 or b_array.ndim != 2 or a_array.shape[0] != b_array.shape[1]:
+            raise EditRefused("low-rank refused: a_factor must be [rank, in] and b_factor [out, rank], same rank")
+        rank = int(a_array.shape[0])
+        if (b_array.shape[0], a_array.shape[1]) != (out_features, in_features):
+            raise EditRefused(
+                f"low-rank refused: {name} is [{out_features}, {in_features}], so b_factor must be "
+                f"[{out_features}, rank] and a_factor [rank, {in_features}]"
+            )
+        if not 1 <= rank <= MAX_LORA_RANK:
+            raise EditRefused(f"low-rank refused: rank must be between 1 and {MAX_LORA_RANK}")
+        if not (np.all(np.isfinite(a_array)) and np.all(np.isfinite(b_array)) and np.isfinite(scale)):
+            raise EditRefused("low-rank refused: the factors and the scale must be finite")
+        base = self.base.f32(name)
+        delta = np.float32(scale) * (b_array @ a_array)
+        if np.array_equal(stnp.bf16_bits(base + delta), stnp.bf16_bits(base)):
+            try:
+                self.save_edit(name, base + delta)  # identical to the original: an earlier edit is dropped
+            except EditRefused:
+                pass
+            raise EditRefused(
+                f"low-rank refused: the change to {name} is smaller than bfloat16 resolution, so nothing is stored "
+                "(any earlier edit of it was dropped)"
+            )
+        record = self.save_edit(name, base + delta)
+        realized = self.edits[name] - base
+        norm_product = float(np.linalg.norm(realized) * np.linalg.norm(delta))
+        agreement = float((realized * delta).sum() / max(norm_product, 1e-30))
+        return {
+            **record,
+            "rank": rank,
+            "relative_change": float(np.linalg.norm(delta) / np.linalg.norm(base)),
+            "cosine_with_intended_change": round(agreement, 3),
+        }
 
     def drop_edit(self, name: str) -> Json:
         """Remove the edit of `name`."""

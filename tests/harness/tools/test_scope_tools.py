@@ -272,6 +272,20 @@ def test_the_interpretation_prompt_adds_the_tool_descriptions_and_the_basic_prom
         add_interpretation_tools("no tools section here", tools)
 
 
+def test_the_guidance_is_added_after_the_tool_descriptions_only_when_given():
+    # Pins: the optional course of action follows the tool descriptions, before METHOD, and is absent by default.
+    from wsp.harness.interp.prompt import add_interpretation_tools
+
+    prompts_dir = os.path.join(os.path.dirname(__file__), "..", "..", "..", "prompts", "v1")
+    basic = open(os.path.join(prompts_dir, "task.md")).read()
+    recipe = open(os.path.join(prompts_dir, "interp_recipe.md")).read()
+    tools = [SaeTool(), TranscoderTool()]
+    with_recipe = add_interpretation_tools(basic, tools, recipe)
+    assert "SUGGESTED COURSE OF ACTION" not in add_interpretation_tools(basic, tools)
+    assert with_recipe.index(tools[-1].description) < with_recipe.index("SUGGESTED COURSE OF ACTION")
+    assert with_recipe.index("SUGGESTED COURSE OF ACTION") < with_recipe.index("METHOD.")
+
+
 # ---- parity with the reference loader
 def test_the_loader_matches_saelens_on_the_shipped_files():
     # Pins: our JumpReLU and skip formulas equal SAELens on the real layer-12 files (skipped without them).
@@ -359,7 +373,7 @@ def test_encode_writes_every_active_feature_as_a_sparse_file_that_matches_the_en
     positions = [-1, 3]
     text = call(scope_run, "sae", action="encode", texts=TEXTS, layer=1, positions=positions)
     assert scope_run.ledger.used == 1 and "indptr.npy" in text and scope_run.fake_service.captures[0][3] == ("resid",)
-    folder = os.path.join(scope_run.dir, "work", "scope_1")
+    folder = os.path.join(scope_run.dir, "work", "scope_1", "layer_1")
     indptr, indices, values = (np.load(os.path.join(folder, f"{name}.npy")) for name in ("indptr", "indices", "values"))
     rows = json.load(open(os.path.join(folder, "rows.json")))
     assert len(rows) == len(TEXTS) * len(positions) and len(indptr) == len(rows) + 1
@@ -372,6 +386,29 @@ def test_encode_writes_every_active_feature_as_a_sparse_file_that_matches_the_en
         index = row["position"] % len(captured[("resid", 1)][row["text"]])
         expected = scope.encode(captured[("resid", 1)][row["text"]][index : index + 1])[0].numpy()
         assert np.allclose(dense, expected, atol=1e-6) and row["active"] == int((expected > 0).sum())
+
+
+def test_encode_limits_the_layers_per_call_and_the_rows_it_prints(scope_run, monkeypatch):
+    # Pins: more distinct layers than the cap are refused free; rows beyond the printed limit stay in the files only.
+    monkeypatch.setattr("wsp.harness.tools.scope.MAX_ENCODE_LAYERS", 1)
+    refused = call(scope_run, "sae", action="encode", texts=TEXTS, layers=[1, 2], positions=[-1])
+    assert refused.startswith("Refused (free)") and scope_run.ledger.used == 0
+    monkeypatch.setattr("wsp.harness.tools.scope.MAX_ENCODE_ROWS_SHOWN", 1)
+    text = call(scope_run, "sae", action="encode", texts=TEXTS, layers=[1], positions=[-1])
+    assert "rows beyond the first 1 are only in the files" in text
+
+
+def test_encode_covers_several_layers_in_one_model_call_with_a_folder_per_layer(scope_run, artifacts):
+    # Pins: layers=[a, b] is one model call, one folder per layer, each matching that layer's encoder; too many refused.
+    text = call(scope_run, "sae", action="encode", texts=TEXTS, layers=[2, 1], positions=[-1])
+    assert scope_run.ledger.used == 1 and "layers [1, 2]" in text
+    for layer in (1, 2):
+        folder = os.path.join(scope_run.dir, "work", "scope_1", f"layer_{layer}")
+        rows = json.load(open(os.path.join(folder, "rows.json")))
+        assert len(rows) == len(TEXTS) and {row["layer"] for row in rows} == {layer}
+        assert len(np.load(os.path.join(folder, "indptr.npy"))) == len(rows) + 1
+    too_many = call(scope_run, "sae", action="encode", texts=TEXTS, layers=list(range(9)), positions=[-1])
+    assert too_many.startswith("Refused (free)") and scope_run.ledger.used == 1
 
 
 def test_encode_allows_many_positions_but_not_too_many(scope_run):

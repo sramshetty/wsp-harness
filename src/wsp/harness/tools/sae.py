@@ -22,8 +22,9 @@ class SaeTool(ScopeTool):
         "has been damaged or edited). Actions: `list`, `feature_info` (the tokens a feature raises and lowers; "
         "its vectors in /work) and `decode` (turn chosen features and values back into a residual-stream vector) "
         "are free; `features` (top features at chosen positions), `encode` (every active feature at chosen "
-        "positions, written to /work) and `fidelity` (per-layer reconstruction quality) run the model and cost "
-        "one model call each. An SAE only approximates the model, so read the reconstruction error it reports. It"
+        "positions, written to /work; several `layers` in one call) and `fidelity` (per-layer reconstruction "
+        "quality) run the model and cost one model call each. An SAE only approximates the model, so read the "
+        "reconstruction error it reports. It"
         " never changes weights; what to edit is your decision."
     )
 

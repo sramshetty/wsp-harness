@@ -35,6 +35,8 @@ ACTIONS = ("list", "feature_info", "decode", "features", "encode", "fidelity")
 MAX_TEXTS = 16
 MAX_POSITIONS = 4  # positions per text that `features` shows
 MAX_ENCODE_POSITIONS = 64  # positions per text that `encode` writes to a file
+MAX_ENCODE_LAYERS = 8  # layers one `encode` call covers (still one model call)
+MAX_ENCODE_ROWS_SHOWN = 24  # rows `encode` prints; the files hold all
 MAX_TOP_K = 20
 MAX_FEATURE_IDS = 16
 MAX_FEATURE_VALUE = 1e6
@@ -54,7 +56,11 @@ class ScopeTool(Tool):
         "texts": {"type": "array", "items": {"type": "string"}, "description": f"up to {MAX_TEXTS} texts"},
         "texts_file": {"type": "string", "description": "alternative to texts: a /work path to a JSON list of strings"},
         "layer": {"type": "integer", "description": "decoder layer (features, encode, feature_info, decode)"},
-        "layers": {"type": "array", "items": {"type": "integer"}, "description": "layers for fidelity; default all"},
+        "layers": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": f"layers for encode (at most {MAX_ENCODE_LAYERS}; one call) and fidelity (default all)",
+        },
         "feature_ids": {"type": "array", "items": {"type": "integer"}, "description": "feature numbers"},
         "feature_values": {
             "type": "array",
@@ -117,7 +123,7 @@ class ScopeTool(Tool):
             if action == "features":
                 return self._features(context, texts, layer, model, [-1] if positions is None else positions, top_k)
             if action == "encode":
-                return self._encode(context, texts, layer, model, [-1] if positions is None else positions)
+                return self._encode(context, texts, layer, layers, model, [-1] if positions is None else positions)
             return self._fidelity(context, texts, layers, model)
         except (BadRequest, ArtifactError) as exception:
             context.refuse("bad_request", self.name, error=str(exception))
@@ -379,73 +385,114 @@ class ScopeTool(Tool):
 
     # ---- encode (charged)
     def _encode(
-        self, context: RunContext, texts: list[str], layer: int | None, model: str, positions: list[int]
+        self,
+        context: RunContext,
+        texts: list[str],
+        layer: int | None,
+        layers: list[int] | None,
+        model: str,
+        positions: list[int],
     ) -> str:
-        """Charged. Every active feature at chosen positions, written as sparse (CSR) files for analysis in Python."""
-        layer = self._layer(context, layer)
+        """Charged, once however many layers. Every active feature at chosen positions, one sparse (CSR) folder per
+        layer, for analysis in Python."""
+        wanted_layers = self._encode_layers(context, layer, layers)
         positions = self._positions(positions, MAX_ENCODE_POSITIONS)
         site_in, _ = self.sites()
-        scope = self._store(context).load(self.kind, layer, self._device(context))
         request = {
             "type": f"{self.kind}_encode",
             "model": model,
             "texts": texts,
-            "layer": layer,
+            "layers": wanted_layers,
             "positions": positions,
         }
 
         def work(call_index: int, out_dir: str) -> Json:
             import torch
 
-            token_ids, captured = context.service.capture(model, texts, [layer], [site_in], context.store)
-            os.makedirs(out_dir, exist_ok=True)
-            indptr, indices, values, rows = [0], [], [], []
-            for text_index, ids in enumerate(token_ids):
-                x_in = captured[(site_in, layer)][text_index]
-                for position in positions:
-                    if not -len(ids) <= position < len(ids):
-                        raise BadRequest(f"position {position} is outside text {text_index} ({len(ids)} tokens)")
-                    index = position % len(ids)
-                    with torch.no_grad():
-                        acts = scope.encode(x_in[index : index + 1].to(self._device(context)))[0]
-                    active = acts.nonzero().squeeze(-1)
-                    feature_ids = active.cpu().numpy().astype(np.int32)
-                    feature_acts = acts[active].cpu().numpy().astype(np.float32)
-                    strongest = np.argsort(-feature_acts)[:3]
-                    indices.append(feature_ids)
-                    values.append(feature_acts)
-                    indptr.append(indptr[-1] + len(feature_ids))
-                    rows.append(
-                        {
-                            "text": text_index,
-                            "position": position,
-                            "token": context.service.decode_tokens([ids[index]])[0],
-                            "active": int(len(feature_ids)),
-                            "strongest": [(int(feature_ids[k]), round(float(feature_acts[k]), 2)) for k in strongest],
-                        }
-                    )
-            np.save(os.path.join(out_dir, "indptr.npy"), np.array(indptr, dtype=np.int64))
-            np.save(os.path.join(out_dir, "indices.npy"), np.concatenate(indices) if indices else np.zeros(0, np.int32))
-            np.save(os.path.join(out_dir, "values.npy"), np.concatenate(values) if values else np.zeros(0, np.float32))
-            json.dump(rows, open(os.path.join(out_dir, "rows.json"), "w"), indent=1)
-            return {"rows": rows, "layer": layer, "width": scope.width}
+            token_ids, captured = context.service.capture(model, texts, wanted_layers, [site_in], context.store)
+            result: dict[str, Json] = {}
+            for wanted in wanted_layers:
+                scope = self._store(context).load(self.kind, wanted, self._device(context))
+                layer_dir = os.path.join(out_dir, f"layer_{wanted}")
+                os.makedirs(layer_dir, exist_ok=True)
+                indptr, indices, values, rows = [0], [], [], []
+                for text_index, ids in enumerate(token_ids):
+                    x_in = captured[(site_in, wanted)][text_index]
+                    for position in positions:
+                        if not -len(ids) <= position < len(ids):
+                            raise BadRequest(f"position {position} is outside text {text_index} ({len(ids)} tokens)")
+                        index = position % len(ids)
+                        with torch.no_grad():
+                            acts = scope.encode(x_in[index : index + 1].to(self._device(context)))[0]
+                        active = acts.nonzero().squeeze(-1)
+                        feature_ids = active.cpu().numpy().astype(np.int32)
+                        feature_acts = acts[active].cpu().numpy().astype(np.float32)
+                        strongest = np.argsort(-feature_acts)[:3]
+                        indices.append(feature_ids)
+                        values.append(feature_acts)
+                        indptr.append(indptr[-1] + len(feature_ids))
+                        rows.append(
+                            {
+                                "layer": wanted,
+                                "text": text_index,
+                                "position": position,
+                                "token": context.service.decode_tokens([ids[index]])[0],
+                                "active": int(len(feature_ids)),
+                                "strongest": [
+                                    (int(feature_ids[k]), round(float(feature_acts[k]), 2)) for k in strongest
+                                ],
+                            }
+                        )
+                np.save(os.path.join(layer_dir, "indptr.npy"), np.array(indptr, dtype=np.int64))
+                np.save(
+                    os.path.join(layer_dir, "indices.npy"),
+                    np.concatenate(indices) if indices else np.zeros(0, np.int32),
+                )
+                np.save(
+                    os.path.join(layer_dir, "values.npy"), np.concatenate(values) if values else np.zeros(0, np.float32)
+                )
+                json.dump(rows, open(os.path.join(layer_dir, "rows.json"), "w"), indent=1)
+                result[str(wanted)] = {"rows": rows, "width": scope.width}
+            return {"layers": result}
 
         call = charged_call(context, kind="scope", prefix="scope", request=request, work=work)
         lines = [
-            f"{self.name} encode, layer {call.summary['layer']} (width {call.summary['width']}), model {model}; call "
+            f"{self.name} encode, layers {wanted_layers}, model {model}; call "
             f"{context.ledger.used}/{context.state['budget']}. Every active feature at each position is in the files."
         ]
-        for row in call.summary["rows"]:
+        shown = 0
+        for wanted in wanted_layers:
+            summary = call.summary["layers"][str(wanted)]
+            counts = [row["active"] for row in summary["rows"]]
             lines.append(
-                f"text {row['text']} position {row['position']} token {row['token']!r}: {row['active']} features "
-                f"active; strongest {row['strongest']}"
+                f"layer {wanted} (width {summary['width']}): {len(counts)} rows, {min(counts)} to {max(counts)} "
+                "features active per row"
             )
+            for row in summary["rows"]:
+                if shown >= MAX_ENCODE_ROWS_SHOWN:
+                    break
+                shown += 1
+                lines.append(
+                    f"  text {row['text']} position {row['position']} token {row['token']!r}: {row['active']} "
+                    f"features active; strongest {row['strongest']}"
+                )
+        if shown < sum(len(call.summary["layers"][str(wanted)]["rows"]) for wanted in wanted_layers):
+            lines.append(f"  (rows beyond the first {shown} are only in the files)")
         lines.append(
-            f"files in /work/scope_{call.call_index}: indptr.npy, indices.npy, values.npy (sparse rows, one per "
-            "position in the order of rows.json: row r holds feature numbers indices[indptr[r]:indptr[r+1]] with "
-            f"activations values[indptr[r]:indptr[r+1]]), rows.json. {self._closing(context)}"
+            f"files in /work/scope_{call.call_index}/layer_<L>/ for each layer: indptr.npy, indices.npy, values.npy "
+            "(sparse rows, one per position in the order of rows.json: row r holds feature numbers "
+            "indices[indptr[r]:indptr[r+1]] with activations values[indptr[r]:indptr[r+1]]), rows.json. "
+            f"{self._closing(context)}"
         )
         return "\n".join(lines)
+
+    def _encode_layers(self, context: RunContext, layer: int | None, layers: list[int] | None) -> list[int]:
+        """The layers to encode: `layers` if given, else `layer`; at most MAX_ENCODE_LAYERS distinct ones."""
+        if layers is None:
+            return [self._layer(context, layer)]
+        if not isinstance(layers, list) or not layers or len({*layers}) > MAX_ENCODE_LAYERS:
+            raise BadRequest(f"layers must be a list of 1 to {MAX_ENCODE_LAYERS} layers")
+        return sorted({self._layer(context, wanted) for wanted in layers})
 
     # ---- fidelity (charged)
     def _fidelity(self, context: RunContext, texts: list[str], layers: list[int] | None, model: str) -> str:
