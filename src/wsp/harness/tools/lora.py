@@ -38,7 +38,7 @@ class LoraTool(Tool):
     properties = {
         "tensor": {
             "type": "string",
-            "description": "a 2-D tensor name, for example model.layers.13.mlp.down_proj.weight",
+            "description": "the name of a 2-D weight matrix of the model (an attention or MLP projection)",
         },
         "a_file": {"type": "string", "description": "a /work path to a .npy file holding A [rank, in_features]"},
         "b_file": {"type": "string", "description": "a /work path to a .npy file holding B [out_features, rank]"},

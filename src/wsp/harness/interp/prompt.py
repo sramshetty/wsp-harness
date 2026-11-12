@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from wsp.harness.profile import ModelProfile
 from wsp.harness.tools.base import Tool
 
 CORE_SENTENCE = "You have exactly two tools."
@@ -74,3 +75,25 @@ def add_lora_tools(prompt: str, tools: Iterable[Tool], required: bool = False, g
     return prompt.replace(sentence, replacement, 1).replace(
         INSERT_BEFORE, "\n" + "\n".join(lines) + "\n" + INSERT_BEFORE, 1
     )
+
+
+HOOKS_ANCHOR = "Attention probabilities and activations on generation passes are not available."
+
+
+def add_hooks_description(prompt: str, profile: ModelProfile, guidance: str | None = None) -> str:
+    """Return `prompt` with the hooks option of the teacher-forced request described after the two request types.
+
+    Args:
+        prompt: a task prompt with the forward-pass tool described.
+        profile: the model's profile (its point names are listed).
+        guidance: optional text on how hooks might be used, placed after the description (default: none).
+
+    Raises:
+        ValueError: the prompt does not have the forward-pass description the hooks attach to.
+    """
+    from wsp.harness.service.hooks import describe
+
+    if HOOKS_ANCHOR not in prompt:
+        raise ValueError("the prompt does not have the forward-pass wording the hooks description attaches to")
+    text = "\n (c) " + describe(profile) + (("\n\n" + guidance.strip() + "\n") if guidance else "")
+    return prompt.replace(HOOKS_ANCHOR, HOOKS_ANCHOR + text, 1)

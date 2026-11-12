@@ -208,3 +208,14 @@ def test_dropping_an_edit_that_does_not_exist_is_refused(store):
     # Pins: a clean refusal (EditRefused), not a KeyError.
     with pytest.raises(EditRefused, match="has no edit"):
         store.drop_edit(DOWN)
+
+
+def test_the_protected_tensors_come_from_the_store_not_from_fixed_names(model_dir, tmp_path):
+    # Pins: a store built with its own protected map refuses exactly those names, with the reason given.
+    base = BaseWeights(os.path.join(model_dir, "model.safetensors"))
+    custom = EditStore(base, str(tmp_path / "custom"), protected={DOWN: "a test reason"})
+    with pytest.raises(EditRefused, match="a test reason"):
+        custom.save_edit(DOWN, base.f32(DOWN) + 1)
+    custom.save_edit(OPROJ, base.f32(OPROJ) + 1)
+    with pytest.raises(EditRefused, match="the final norm"):
+        EditStore(base, str(tmp_path / "default")).save_edit("model.norm.weight", base.f32("model.norm.weight") + 1)

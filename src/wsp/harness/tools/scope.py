@@ -244,9 +244,9 @@ class ScopeTool(Tool):
                 f"threshold {float(scope.threshold[feature]):.2f}; raises {up}; lowers {down}"
             )
         lines.append(
-            f"files in /work/{os.path.basename(out_dir)}: decoder.npy [n, 640] (direction each feature adds), "
-            "encoder.npy [n, 640] (direction each feature reads), ids.json. Token lists read the decoder straight "
-            "through the token embedding: a direct effect only."
+            f"files in /work/{os.path.basename(out_dir)}: decoder.npy [n, {decoder.shape[1]}] (direction each feature "
+            f"adds), encoder.npy [n, {decoder.shape[1]}] (direction each feature reads), ids.json. Token lists read "
+            "the decoder straight through the token embedding: a direct effect only."
         )
         return "\n".join(lines)
 
@@ -292,8 +292,9 @@ class ScopeTool(Tool):
             f"{self.name} decode, layer {layer}: features {feature_ids} with values {feature_values} give "
             f"{self.space_note(layer)}; the features' own part has norm {float(contribution.norm()):.2f} and, read "
             f"straight through the token embedding, raises {up} and lowers {down}.\n"
-            f"files in /work/{os.path.basename(out_dir)}: decoded.npy [640] (features @ decoder + decoder bias) and "
-            "contribution.npy [640] (without the bias). This is the decoder only: nothing is run through the model."
+            f"files in /work/{os.path.basename(out_dir)}: decoded.npy [{output.shape[0]}] (features @ decoder + "
+            f"decoder bias) and contribution.npy [{output.shape[0]}] (without the bias). This is the decoder only: "
+            "nothing is run through the model."
         )
 
     # ---- features (charged)

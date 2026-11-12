@@ -10,6 +10,7 @@ from wsp.harness.kernel import Kernel, SandboxSpec, launch_plain
 from wsp.harness.kernel.edit_bridge import EditBridge
 from wsp.harness.service.requests import CAPS
 from wsp.harness.setup.staging import stage_model
+from wsp.harness.profile import ModelProfile
 from wsp.harness.state.edits import BaseWeights, EditStore
 from wsp.harness.state.ledger import Ledger
 from wsp.harness.tools import Tool, ToolRegistry, default_tools
@@ -71,8 +72,15 @@ def build_run(
     run_dir = os.path.abspath(run_dir)
     for folder in ("work", "edits", "requests", "final"):
         os.makedirs(os.path.join(run_dir, folder), exist_ok=True)
+    profile = ModelProfile.from_model_dir(model_dir)
+    if profile.weight_dtype != "bfloat16":
+        raise ValueError(
+            f"the checkpoint stores {profile.weight_dtype} weights, but the edit store rounds edits to bfloat16: "
+            "other weight types are not supported yet"
+        )
+    caps = profile.apply_caps(caps)
     base = BaseWeights(os.path.join(model_dir, "model.safetensors"))
-    store = EditStore(base, os.path.join(run_dir, "edits"))
+    store = EditStore(base, os.path.join(run_dir, "edits"), protected=profile.protected)
     ledger = Ledger(os.path.join(run_dir, "ledger.json"), budget)
     bridge = EditBridge(store, os.path.join(run_dir, "work", ".proposed"))
     spec = SandboxSpec(
@@ -96,6 +104,7 @@ def build_run(
         budget=budget,
         min_explanation_words=min_explanation_words,
         artifacts=artifacts,
+        profile=profile,
     )
     if artifacts is not None:  # what the run was given, so the record says exactly which files were readable
         context.record_audit(

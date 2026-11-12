@@ -15,12 +15,14 @@ from wsp.harness.tools.transcoder import TranscoderTool
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from wsp.harness.profile import ModelProfile
     from wsp.harness.service.requests import FeedbackPolicy
 
 
-def default_tools(policy: FeedbackPolicy | None = None) -> list[Tool]:
-    """The two tools of the basic condition. `policy` is the feedback policy of the forward-pass tool."""
-    return [PythonTool(), ForwardPassTool(policy)]
+def default_tools(policy: FeedbackPolicy | None = None, hooks_profile: ModelProfile | None = None) -> list[Tool]:
+    """The two tools of the basic condition. `policy` is the feedback policy of the forward-pass tool; `hooks_profile`
+    enables hooks on its teacher-forced requests, described with that model's point names."""
+    return [PythonTool(), ForwardPassTool(policy, hooks_profile)]
 
 
 def interpretation_tools() -> list[Tool]:

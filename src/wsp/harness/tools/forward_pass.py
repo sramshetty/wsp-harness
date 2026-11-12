@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import logging
 
+from wsp.harness.profile import ModelProfile
+from wsp.harness.service.hooks import describe
 from wsp.harness.service.requests import BadRequest, FeedbackPolicy, validate_request
 from wsp.harness.state.ledger import Refused
 from wsp.harness.tools.base import Tool
+from wsp.harness.tools.utils.hooks import attach_values_files
 from wsp.harness.tools.utils.charging import CLOSING_NOTE, ChargedFailure, charged_call
 from wsp.harness.tools.utils.texts import resolve_texts_file
 
@@ -33,15 +36,25 @@ class ForwardPassTool(Tool):
     properties = {"request": {"type": "object"}}
     required = ("request",)
 
-    def __init__(self, policy: FeedbackPolicy | None = None) -> None:
+    def __init__(self, policy: FeedbackPolicy | None = None, hooks_profile: ModelProfile | None = None) -> None:
         """Args:
-        policy: which parts of the result the agent may see; default: everything."""
+        policy: which parts of the result the agent may see; default: everything.
+        hooks_profile: enables the `hooks` option of teacher-forced requests, described with this model's point names
+            (default: hooks are refused)."""
         self.policy = policy or FeedbackPolicy("both")
+        self.hooks_enabled = hooks_profile is not None
+        if hooks_profile is not None:
+            self.description = f"{self.description} {describe(hooks_profile)}"
 
     def run(self, context: RunContext, request: Json | None = None) -> str:  # type: ignore[override]  # keyword args per contract
         """Validate and run `request`."""
         try:
-            validated = validate_request(resolve_texts_file(context, request), context.dev_ids, context.caps)
+            validated = validate_request(
+                resolve_texts_file(context, request),
+                context.dev_ids,
+                {**context.caps, "allow_hooks": self.hooks_enabled},
+            )
+            validated = attach_values_files(context, validated)
         except BadRequest as exception:
             context.refuse("bad_request", self.name, error=str(exception))
             return f"Refused (free): {exception}"

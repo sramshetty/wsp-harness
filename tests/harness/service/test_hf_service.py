@@ -352,3 +352,166 @@ def test_a_replacement_edit_of_the_same_tensor_is_applied_not_skipped(service, t
     )
     assert not np.array_equal(load_logprobs(edited_a_out), load_logprobs(edited_b_out), equal_nan=True)
     service.sync(FakeStore())
+
+
+# ---- hooks
+HOOK_CAPS = {**__import__("wsp.harness.service.requests", fromlist=["CAPS"]).CAPS, "allow_hooks": True}
+EQUATIONS = ["12 + 34 = 46", "5 + 5 = 10", "1234 - 567 = 667"]
+AFTER_EQUALS = {"from_end_of": "= ", "count": 3}
+
+
+def run_hooks(service, tmp_path, hooks, positions=AFTER_EQUALS, texts=EQUATIONS, which="original", store=None, **ret):
+    request = {
+        "type": "teacher_forced",
+        "model": which,
+        "texts": texts,
+        "hooks": hooks,
+        "positions": positions,
+        "return": ret or {"token_logprobs": True},
+    }
+    validated = validate_request(request, set(), HOOK_CAPS)
+    for hook in validated["hooks"]:
+        if "values" in hook:
+            hook["values_file"] = os.path.join(str(tmp_path), hook["values"].split("/")[-1])
+    out = os.path.join(str(tmp_path), f"hooks_{len(os.listdir(str(tmp_path)))}")
+    summary = service.run(validated, store or FakeStore(), out, 1)
+    return summary, out
+
+
+def test_a_capture_changes_nothing_and_its_rows_follow_the_positions(service, tmp_path):
+    # Pins: a capture-only request gives the same log-probs as no hooks, and rows.npy lists (text, position) pairs.
+    _, plain = run_teacher_forced(service, EQUATIONS, out_dir=tmp_path / "plain", token_logprobs=True)
+    summary, out = run_hooks(service, tmp_path, [{"point": "L12.attn_in", "action": "capture"}])
+    assert np.array_equal(np.load(plain + "/token_logprobs.npy"), np.load(out + "/token_logprobs.npy"), equal_nan=True)
+    rows = np.load(out + "/rows.npy")
+    assert rows.shape == (9, 2) and rows[:, 0].tolist() == [0, 0, 0, 1, 1, 1, 2, 2, 2]
+    captured = np.load(out + "/hook_0.npy")
+    assert captured.shape == (9, 1024) and summary["hooks"][0]["shape"] == [9, 1024]
+    for text_index, text in enumerate(EQUATIONS):
+        prefix_length = len(service.tok(text[: text.index("= ") + 2], add_special_tokens=True)["input_ids"])
+        expected = [prefix_length - 1 + k for k in range(3)]
+        assert rows[rows[:, 0] == text_index, 1].tolist() == expected
+
+
+def test_replacing_with_the_captured_values_changes_nothing_and_the_rows_line_up_across_a_padded_batch(
+    service, tmp_path
+):
+    # Pins: replacing with the captured values is the identity and replace-then-capture keeps the row order.
+    _, first = run_hooks(service, tmp_path, [{"point": "L9.mlp_out", "action": "capture"}])
+    captured = np.load(first + "/hook_0.npy")
+    np.save(str(tmp_path / "same.npy"), captured)
+    _, plain = run_teacher_forced(service, EQUATIONS, out_dir=tmp_path / "plain", token_logprobs=True)
+    _, replaced = run_hooks(
+        service,
+        tmp_path,
+        [{"point": "L9.mlp_out", "action": "replace", "values": "/work/same.npy"}],
+    )
+    assert np.allclose(
+        np.load(plain + "/token_logprobs.npy"), np.load(replaced + "/token_logprobs.npy"), atol=1e-3, equal_nan=True
+    )
+    distinct = np.arange(9 * 640, dtype=np.float32).reshape(9, 640) / 100.0
+    np.save(str(tmp_path / "distinct.npy"), distinct)
+    _, check = run_hooks(
+        service,
+        tmp_path,
+        [
+            {"point": "L9.mlp_out", "action": "replace", "values": "/work/distinct.npy"},
+            {"point": "L9.mlp_out", "action": "capture"},
+        ],
+    )
+    assert np.array_equal(np.load(check + "/hook_1.npy"), distinct)
+
+
+def test_add_zero_is_the_identity_and_scale_zero_equals_an_independent_ablation(service, tmp_path):
+    # Pins: add of zeros is the identity and ablating one layer matches an independent torch hook.
+    np.save(str(tmp_path / "zeros.npy"), np.zeros(640, np.float32))
+    _, plain = run_teacher_forced(service, EQUATIONS, out_dir=tmp_path / "plain", token_logprobs=True)
+    _, added = run_hooks(service, tmp_path, [{"point": "L9.attn_post", "action": "add", "values": "/work/zeros.npy"}])
+    assert np.allclose(
+        np.load(plain + "/token_logprobs.npy"), np.load(added + "/token_logprobs.npy"), atol=1e-3, equal_nan=True
+    )
+    for text in EQUATIONS:  # one text per request: a single text equals a plain forward pass exactly
+        _, ablated = run_hooks(service, tmp_path, [{"point": "L9.attn_post", "action": "ablate"}], texts=[text])
+        ids = service.tok(text, add_special_tokens=True)["input_ids"]
+        start = len(service.tok(text[: text.index("= ") + 2], add_special_tokens=True)["input_ids"]) - 1
+
+        def hook(_module, _inputs, output, start=start):
+            patched = output.clone()
+            patched[0, start : start + 3] = 0
+            return patched
+
+        handle = service.orig.model.layers[9].post_attention_layernorm.register_forward_hook(hook)
+        try:
+            token_ids = torch.tensor([ids], device="cuda")
+            with torch.inference_mode():
+                logprobs = torch.log_softmax(service.orig(input_ids=token_ids).logits[0, :-1].float(), -1)
+        finally:
+            handle.remove()
+        expected = logprobs.gather(1, token_ids[0, 1:, None])[:, 0].cpu().numpy()
+        produced = np.load(ablated + "/token_logprobs.npy")[0, : len(expected)]
+        assert np.abs(produced - expected).max() < 1e-4
+    _, early = run_hooks(service, tmp_path, [{"point": "L2.resid", "action": "ablate"}], texts=EQUATIONS[:1])
+    _, plain = run_teacher_forced(service, EQUATIONS[:1], out_dir=tmp_path / "plain1", token_logprobs=True)
+    assert np.abs(np.load(early + "/token_logprobs.npy") - np.load(plain + "/token_logprobs.npy")).max() > 0.05
+
+
+def test_scale_on_a_slice_touches_only_those_dimensions_and_raw_module_paths_match_aliases(service, tmp_path):
+    # Pins: dims limits the scaling to a slice of the last dimension; the raw path reads what the alias reads.
+    _, alias = run_hooks(service, tmp_path, [{"point": "L5.mlp_hidden", "action": "capture"}])
+    _, raw = run_hooks(service, tmp_path, [{"point": "model.layers.5.mlp.down_proj:input", "action": "capture"}])
+    assert np.array_equal(np.load(alias + "/hook_0.npy"), np.load(raw + "/hook_0.npy"))
+    _, scaled = run_hooks(
+        service,
+        tmp_path,
+        [
+            {"point": "L5.mlp_hidden", "action": "scale", "factor": 3.0, "dims": [100, 200]},
+            {"point": "L5.mlp_hidden", "action": "capture"},
+        ],
+    )
+    before, after = np.load(alias + "/hook_0.npy"), np.load(scaled + "/hook_1.npy")
+    assert np.allclose(after[:, 100:200], 3.0 * before[:, 100:200], rtol=2e-2, atol=1e-2)
+    assert np.array_equal(after[:, :100], before[:, :100]) and np.array_equal(after[:, 200:], before[:, 200:])
+
+
+def test_hooks_run_on_the_edited_weights(service, tmp_path):
+    # Pins: with model "edited" a capture after an edited tensor sees the edit; "original" does not.
+    base = BaseWeights(BASE_PATH).f32(LAYER17)
+    store = FakeStore({LAYER17: base * 0.5})
+    _, edited = run_hooks(
+        service, tmp_path, [{"point": "L17.mlp_out", "action": "capture"}], which="edited", store=store
+    )
+    _, original = run_hooks(service, tmp_path, [{"point": "L17.mlp_out", "action": "capture"}])
+    assert not np.allclose(np.load(edited + "/hook_0.npy"), np.load(original + "/hook_0.npy"))
+    _, reverted = run_hooks(service, tmp_path, [{"point": "L17.mlp_out", "action": "capture"}], which="edited")
+    assert np.allclose(np.load(reverted + "/hook_0.npy"), np.load(original + "/hook_0.npy"), atol=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("hooks", "positions", "pattern"),
+    [
+        ([{"point": "model.layers.5.nothing", "action": "capture"}], AFTER_EQUALS, "no module"),
+        ([{"point": "L99.attn_in", "action": "capture"}], AFTER_EQUALS, "layer"),
+        ([{"point": "L3.no_such", "action": "capture"}], AFTER_EQUALS, "unknown point name"),
+        ([{"point": "L3.attn_in", "action": "capture"}], {"from_end_of": "?", "count": 1}, "does not contain"),
+        ([{"point": "L3.attn_in", "action": "capture"}], [10_000], "outside text"),
+        (
+            [{"point": "L3.attn_in", "action": "scale", "factor": 2, "dims": [0, 99_999]}],
+            AFTER_EQUALS,
+            "past the width",
+        ),
+    ],
+)
+def test_hooks_that_cannot_run_are_refused_by_the_service(service, tmp_path, hooks, positions, pattern):
+    # Pins: unknown modules, layers, aliases, substrings, positions and dims raise BadRequest with the reason.
+    with pytest.raises(BadRequest, match=pattern):
+        run_hooks(service, tmp_path, hooks, positions=positions)
+
+
+def test_values_of_the_wrong_width_or_rows_are_refused(service, tmp_path):
+    # Pins: values must be [width] or [rows, width] with the width of the point.
+    np.save(str(tmp_path / "narrow.npy"), np.zeros(10, np.float32))
+    with pytest.raises(BadRequest, match="width"):
+        run_hooks(service, tmp_path, [{"point": "L3.attn_post", "action": "add", "values": "/work/narrow.npy"}])
+    np.save(str(tmp_path / "rows.npy"), np.zeros((4, 640), np.float32))
+    with pytest.raises(BadRequest, match="rows"):
+        run_hooks(service, tmp_path, [{"point": "L3.attn_post", "action": "add", "values": "/work/rows.npy"}])

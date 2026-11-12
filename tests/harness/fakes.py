@@ -67,9 +67,40 @@ class FakeService:
                     rng.normal(-3, 1, (len(lens), max(lens))).astype(np.float32),
                 )
                 files["token_logprobs"] = [len(lens), max(lens)]
+            hook_summary = []
+            if request.get("hooks"):
+                from wsp.harness.service import hooks as hook_module
+                from wsp.harness.service.requests import BadRequest
+
+                rows = []
+                for text_index, text in enumerate(request["texts"]):
+                    offsets = [(0, 0)] * 2 + [(i, i + 1) for i in range(len(text))]  # one token per character
+                    rows += [
+                        (text_index, p)
+                        for p in hook_module.resolve_positions(request["positions"], text, offsets, text_index)
+                    ]
+                np.save(os.path.join(out_dir, "rows.npy"), np.array(rows, np.int32))
+                files["rows"] = [len(rows), 2]
+                for index, hook in enumerate(request["hooks"]):
+                    if "values_file" in hook:
+                        width = np.load(hook["values_file"]).shape[-1]
+                        if width != self.D_MODEL:
+                            raise BadRequest(
+                                f"hook {index}: the values have width {width}, the point has {self.D_MODEL}"
+                            )
+                    entry = {"i": index, "point": hook["point"], "action": hook["action"]}
+                    if hook["action"] == "capture":
+                        np.save(
+                            os.path.join(out_dir, f"hook_{index}.npy"),
+                            rng.normal(size=(len(rows), self.D_MODEL)).astype(np.float32),
+                        )
+                        entry["file"] = f"hook_{index}.npy"
+                        files[f"hook_{index}"] = [len(rows), self.D_MODEL]
+                    hook_summary.append(entry)
             return {
                 "ok": True,
                 "type": "teacher_forced",
+                **({"hooks": hook_summary, "rows": len(rows)} if request.get("hooks") else {}),
                 "lengths": lens,
                 "files": files,
                 "edited_tensors": n_edit if request["model"] == "edited" else 0,

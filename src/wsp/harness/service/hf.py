@@ -18,6 +18,7 @@ import os
 
 import numpy as np
 
+from wsp.harness.profile import ModelProfile
 from wsp.harness.service.requests import BadRequest
 
 from typing import TYPE_CHECKING
@@ -51,6 +52,8 @@ class HFService:
 
         self.torch, self.M, self.mode, self.device = torch, wsp_model, mode, device
         self.bs, self.tf_batch_tokens = batch_size, tf_batch_tokens
+        model_dir = model_dir or wsp_model.ensure_model()
+        self.profile = ModelProfile.from_model_dir(model_dir)
         self.tok = wsp_model.load_tokenizer()
         self.orig = wsp_model.load_model(device, model_dir=model_dir)
         self.edit = wsp_model.load_model(device, model_dir=model_dir)
@@ -68,11 +71,11 @@ class HFService:
         token_ids = self._tokenize(texts)
         if which == "edited":
             self.sync(store)
-        return token_ids, capture_activations(self._model(which), token_ids, layers, sites, self.device)
+        return token_ids, capture_activations(self._model(which), token_ids, layers, sites, self.device, self.profile)
 
     def unembedding(self) -> Any:
-        """The (tied) token embedding matrix [vocab, 640] as float32, used to read a direction as a token preference."""
-        return self.orig.model.embed_tokens.weight.detach().float()
+        """The token embedding matrix [vocab, d_model] as float32, used to read a direction as a token preference."""
+        return self.orig.get_input_embeddings().weight.detach().float()
 
     def decode_tokens(self, token_ids: list[int]) -> list[str]:
         """The text of each token id."""
@@ -119,9 +122,9 @@ class HFService:
         estimated_bytes = 0
         estimated_bytes += 4 * n_texts * (max_length - 1) if returns.get("token_logprobs") else 0
         estimated_bytes += 8 * n_texts * (max_length - 1) * returns.get("topk", 0)
-        estimated_bytes += 4 * n_texts * max_length * 640 * len(
+        estimated_bytes += 4 * n_texts * max_length * self.profile.d_model * len(
             returns.get("hidden_states", [])
-        ) + 4 * n_texts * max_length * 2048 * len(returns.get("mlp_act", []))
+        ) + 4 * n_texts * max_length * self.profile.d_mlp * len(returns.get("mlp_act", []))
         if estimated_bytes > MAX_RETURN_BYTES:
             raise BadRequest(
                 f"the requested outputs would be about {estimated_bytes / 1e9:.1f} GB; ask for fewer texts, layers or "
@@ -131,19 +134,26 @@ class HFService:
         if request["model"] == "edited":
             self.sync(store)
         os.makedirs(out_dir, exist_ok=True)
+        plan = self._plan_hooks(request, model) if request.get("hooks") else None
+        hook_state: dict[str, Any] = {}
+        captured_rows: dict[int, np.ndarray] = {}
+        hook_handles = self._install_hooks(plan, hook_state, captured_rows) if plan else []
         order = sorted(range(n_texts), key=lambda i: len(token_ids[i]))
         hs_layers, mlp_layers = returns.get("hidden_states", []), returns.get("mlp_act", [])
         lp_all = np.full((n_texts, max_length - 1), np.nan, np.float32) if returns.get("token_logprobs") else None
         topk = returns.get("topk")
         tk_i = np.full((n_texts, max_length - 1, topk), -1, np.int32) if topk else None
         tk_v = np.full((n_texts, max_length - 1, topk), np.nan, np.float32) if topk else None
-        hidden_buffers = {layer: np.zeros((n_texts, max_length, 640), np.float32) for layer in hs_layers}
-        mlp_acts = {layer: np.zeros((n_texts, max_length, 2048), np.float32) for layer in mlp_layers}
+        hidden_buffers = {
+            layer: np.zeros((n_texts, max_length, self.profile.d_model), np.float32) for layer in hs_layers
+        }
+        mlp_acts = {layer: np.zeros((n_texts, max_length, self.profile.d_mlp), np.float32) for layer in mlp_layers}
         hooks: list[Any] = []
         captured: dict[int, Any] = {}
         for layer in mlp_layers:
+            hidden_module = model.get_submodule(self.profile.resolve("mlp_hidden", layer)[0])
             hooks.append(
-                model.model.layers[layer].mlp.down_proj.register_forward_hook(
+                hidden_module.register_forward_hook(
                     lambda module, inputs, output, layer=layer: captured.__setitem__(layer, inputs[0].detach())
                 )
             )
@@ -171,6 +181,12 @@ class HFService:
                     [[1] * len(token_ids[i]) + [0] * (longest_length - len(token_ids[i])) for i in batch],
                     device=self.device,
                 )
+                if plan:
+                    rows = [(row, pos, gid) for row, i in enumerate(batch) for pos, gid in plan["rows_of"][i]]
+                    hook_state["index"] = tuple(
+                        torch.tensor([entry[k] for entry in rows], device=self.device) for k in range(3)
+                    )
+                    hook_state["global_rows"] = np.array([entry[2] for entry in rows])
                 with torch.inference_mode():
                     output = model(input_ids=padded_ids, attention_mask=mask, output_hidden_states=bool(hs_layers))
                 for row, i in enumerate(batch):
@@ -194,7 +210,7 @@ class HFService:
                     for layer in mlp_layers:
                         mlp_acts[layer][i, :length] = captured[layer][row, :length].float().cpu().numpy()
         finally:
-            for hook in hooks:
+            for hook in hooks + hook_handles:
                 hook.remove()
         files = {}
 
@@ -215,15 +231,150 @@ class HFService:
             save(f"hidden_{layer}", hidden_buffers[layer])
         for layer in mlp_layers:
             save(f"mlp_act_{layer}", mlp_acts[layer])
+        hook_summary = []
+        if plan:
+            save("rows", np.array(plan["row_text_position"], np.int32))
+            for hook_spec in plan["specs"]:
+                entry = {key: hook_spec[key] for key in ("i", "point", "action", "module", "side")}
+                if hook_spec["hook"]["action"] == "capture":
+                    save(f"hook_{hook_spec['i']}", captured_rows[hook_spec["i"]])
+                    entry["file"] = f"hook_{hook_spec['i']}.npy"
+                    entry["shape"] = list(captured_rows[hook_spec["i"]].shape)
+                hook_summary.append(entry)
         return {
             "ok": True,
             "type": "teacher_forced",
+            **({"hooks": hook_summary, "rows": len(plan["row_text_position"])} if plan else {}),
             "model": request["model"],
             "lengths": [len(padded_ids) for padded_ids in token_ids],
             "files": files,
             "edited_tensors": len(store.edited()) if request["model"] == "edited" else 0,
             "mean_token_logprob": [round(mean_value, 5) for mean_value in means],
         }
+
+    # ---- hooks (teacher-forced)
+    def _plan_hooks(self, request: Json, model: Any) -> Json:
+        """Resolve the request's positions into rows, and its points into modules, before anything runs."""
+        from wsp.harness.service import hooks as hook_module
+
+        texts = request["texts"]
+        encoded = self.tok(texts, add_special_tokens=True, return_offsets_mapping=True)
+        rows_of: list[list[tuple[int, int]]] = []
+        row_text_position: list[tuple[int, int]] = []
+        for text_index, text in enumerate(texts):
+            offsets = [(int(start), int(stop)) for start, stop in encoded["offset_mapping"][text_index]]
+            positions = hook_module.resolve_positions(request["positions"], text, offsets, text_index)
+            rows_of.append([(position, len(row_text_position) + k) for k, position in enumerate(positions)])
+            row_text_position += [(text_index, position) for position in positions]
+            if len(row_text_position) > hook_module.MAX_HOOK_ROWS:
+                raise BadRequest(
+                    f"more than {hook_module.MAX_HOOK_ROWS} positions in all: use fewer texts or positions"
+                )
+        specs = []
+        for index, hook in enumerate(request["hooks"]):
+            path, side = hook_module.parse_point(hook["point"], self.profile)
+            try:
+                module = model.get_submodule(path)
+            except AttributeError:
+                raise BadRequest(f"hook {index}: the model has no module {path!r}") from None
+            values = None
+            if hook["action"] in ("add", "replace"):
+                if "values_file" not in hook:
+                    raise BadRequest(f"hook {index}: the values file was not attached")
+                values = np.load(hook["values_file"], allow_pickle=False)
+                if values.dtype.kind not in "fiu" or not np.all(np.isfinite(values)):
+                    raise BadRequest(f"hook {index}: the values must be finite numbers")
+                if values.ndim not in (1, 2) or (values.ndim == 2 and values.shape[0] != len(row_text_position)):
+                    raise BadRequest(
+                        f"hook {index}: the values must have shape [width] or [{len(row_text_position)} rows, width]"
+                    )
+            specs.append(
+                {
+                    "i": index,
+                    "hook": hook,
+                    "point": hook["point"],
+                    "action": hook["action"],
+                    "module": path,
+                    "side": side,
+                    "module_object": module,
+                    "values": values,
+                }
+            )
+        return {"rows_of": rows_of, "row_text_position": row_text_position, "specs": specs}
+
+    def _install_hooks(self, plan: Json, state: Json, captured_rows: dict[int, np.ndarray]) -> list[Any]:
+        """Register one torch hook per (module, side); each applies its hooks to the planned rows in list order."""
+        torch = self.torch
+        groups: dict[tuple[str, str], list[Json]] = {}
+        for spec in plan["specs"]:
+            groups.setdefault((spec["module"], spec["side"]), []).append(spec)
+        total_rows = len(plan["row_text_position"])
+        values_on_device: dict[int, Any] = {}
+
+        def modify(tensor: Any, group: list[Json]) -> Any:
+            if tensor.dim() != 3:
+                raise BadRequest(
+                    f"the point {group[0]['point']!r} has shape {list(tensor.shape)}, not [batch, tokens, width]"
+                )
+            batch_rows, positions, global_ids = state["index"]
+            selected = tensor[batch_rows, positions].float()
+            width = selected.shape[-1]
+            changed = False
+            for spec in group:
+                hook, action = spec["hook"], spec["action"]
+                if action == "capture":
+                    if spec["i"] not in captured_rows:
+                        if 4 * total_rows * width * (len(captured_rows) + 1) > MAX_RETURN_BYTES:
+                            raise BadRequest("the captured activations would be too large: use fewer rows or points")
+                        captured_rows[spec["i"]] = np.zeros((total_rows, width), np.float32)
+                    captured_rows[spec["i"]][state["global_rows"]] = selected.cpu().numpy()
+                    continue
+                changed = True
+                if action in ("add", "replace"):
+                    if spec["i"] not in values_on_device:
+                        values_on_device[spec["i"]] = torch.from_numpy(spec["values"].astype(np.float32)).to(
+                            self.device
+                        )
+                    values = values_on_device[spec["i"]]
+                    if values.shape[-1] != width:
+                        raise BadRequest(
+                            f"hook {spec['i']}: the values have width {values.shape[-1]}, the point has {width}"
+                        )
+                    chosen = values if values.dim() == 1 else values[global_ids]
+                    selected = selected + chosen if action == "add" else chosen.expand(selected.shape).clone()
+                else:  # scale or ablate
+                    factor = hook.get("factor", 0.0) if action == "scale" else 0.0
+                    start, stop = hook.get("dims", [0, width])
+                    if stop > width:
+                        raise BadRequest(f"hook {spec['i']}: dims go past the width of the point ({width})")
+                    selected = selected.clone()
+                    selected[:, start:stop] = selected[:, start:stop] * factor
+            if not changed:
+                return tensor
+            patched = tensor.clone()
+            patched[batch_rows, positions] = selected.to(tensor.dtype)
+            return patched
+
+        handles = []
+        for (_, side), group in groups.items():
+            module = group[0]["module_object"]
+            if side == "output":
+
+                def after(_module: Any, _inputs: Any, output: Any, group: list[Json] = group) -> Any:
+                    if isinstance(output, tuple):
+                        return (modify(output[0], group), *output[1:])
+                    return modify(output, group)
+
+                handles.append(module.register_forward_hook(after))
+            else:
+
+                def before(_module: Any, args: Any, kwargs: Any, group: list[Json] = group) -> Any:
+                    if not args:
+                        raise BadRequest("this module takes its input by keyword: hook its output instead")
+                    return (modify(args[0], group), *args[1:]), kwargs
+
+                handles.append(module.register_forward_pre_hook(before, with_kwargs=True))
+        return handles
 
     # ---- generation (greedy, fixed prompts)
     def _generate_one(self, which: str, items: list[Item], max_tokens: int) -> list[Json]:

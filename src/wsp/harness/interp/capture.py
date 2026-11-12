@@ -5,45 +5,53 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from wsp.harness.profile import ModelProfile
+
 from typing import Any
 
 SITES = ("resid", "mlp_in", "mlp_out")
-HOOK_POINTS = {
-    "resid": "model.layers.{layer}.output",
-    "mlp_in": "model.layers.{layer}.pre_feedforward_layernorm.output",
-    "mlp_out": "model.layers.{layer}.post_feedforward_layernorm.output",
-}
+# a site is read at the profile point that holds its activation (an MLP's output is read after its post-feedforward
+# norm where the model has one: that is where the Gemma Scope transcoders write)
+SITE_POINTS = {"resid": ("resid",), "mlp_in": ("mlp_in",), "mlp_out": ("mlp_post", "mlp_out")}
 
 
-def hook_point(site: str, layer: int) -> str:
-    """The HuggingFace module name whose output is the site (the names used in Gemma Scope's config files)."""
-    return HOOK_POINTS[site].format(layer=layer)
+def site_module(model: Any, profile: ModelProfile, site: str, layer: int) -> Any:
+    """The module of `model` whose output is the site at `layer`."""
+    point = next(name for name in SITE_POINTS[site] if name in profile.points)
+    path, side = profile.resolve(point, layer)
+    assert side == "output", f"site {site} is read at an output"
+    return model.get_submodule(path)
 
 
 def capture_activations(
-    model: Any, token_ids: list[list[int]], layers: Iterable[int], sites: Iterable[str], device: str = "cuda"
+    model: Any,
+    token_ids: list[list[int]],
+    layers: Iterable[int],
+    sites: Iterable[str],
+    device: str = "cuda",
+    profile: ModelProfile | None = None,
 ) -> dict[tuple[str, int], list[Any]]:
-    """Run `model` over each token sequence (one at a time) and return {(site, layer): [tensor [T, 640] per sequence]}.
+    """Run `model` over each token sequence (one at a time); return {(site, layer): [tensor [T, d_model] per sequence]}.
 
     Args:
-        model: a loaded HF Gemma 3 causal LM.
+        model: a loaded Hugging Face causal LM.
         token_ids: the token ids of each text, beginning with the beginning-of-sequence tokens.
         layers: decoder layers to read.
         sites: any of SITES.
         device: where the model lives.
+        profile: where the sites are in this model (default: Gemma 3 270M).
 
     Returns:
         float32 CPU tensors, one per sequence, for every (site, layer) asked for.
     """
     import torch
 
+    profile = profile or ModelProfile.gemma3_270m()
     wanted = [(site, layer) for layer in layers for site in sites]
     captured: dict[tuple[str, int], list[Any]] = {key: [] for key in wanted}
     handles = []
     for site, layer_index in wanted:
-        module = model.model.layers[layer_index]
-        if site != "resid":
-            module = getattr(module, "pre_feedforward_layernorm" if site == "mlp_in" else "post_feedforward_layernorm")
+        module = site_module(model, profile, site, layer_index)
 
         def grab(_module: Any, _args: Any, output: Any, key: tuple[str, int] = (site, layer_index)) -> None:
             tensor = output[0] if isinstance(output, tuple) else output

@@ -23,6 +23,7 @@ CAPS = {
 }
 GEN_KEYS = {"type", "model", "problems", "n", "max_tokens", "activations"}
 TF_KEYS = {"type", "model", "texts", "return"}
+HOOK_REQUEST_KEYS = {"hooks", "positions"}  # accepted only when the run enables hooks (caps["allow_hooks"])
 RETURN_KEYS = {"token_logprobs", "topk", "hidden_states", "mlp_act", "attn_layers"}
 
 
@@ -73,7 +74,10 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
     if not isinstance(request, dict) or request.get("type") not in ("generate", "teacher_forced"):
         raise BadRequest('the request must be an object with "type": "generate" or "teacher_forced"')
     request_type = request["type"]
-    extra = set(request) - (GEN_KEYS if request_type == "generate" else TF_KEYS)
+    allowed_keys = (
+        GEN_KEYS if request_type == "generate" else TF_KEYS | (HOOK_REQUEST_KEYS if caps.get("allow_hooks") else set())
+    )
+    extra = set(request) - allowed_keys
     if extra:
         raise BadRequest(
             f"unknown field(s) for {request_type}: {sorted(extra)}"
@@ -145,7 +149,12 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
             caps["full_attention_layers"]
         ):
             raise BadRequest(f'"attn_layers" must be full-attention layers {list(caps["full_attention_layers"])}')
-    return {"type": "teacher_forced", "model": request["model"], "texts": texts, "return": returns}
+    normalized: Json = {"type": "teacher_forced", "model": request["model"], "texts": texts, "return": returns}
+    if "hooks" in request or "positions" in request:
+        from wsp.harness.service.hooks import validate_hooks
+
+        normalized.update(validate_hooks(request.get("hooks"), request.get("positions")))
+    return normalized
 
 
 class FeedbackPolicy:

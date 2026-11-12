@@ -9,6 +9,8 @@ import os
 import threading
 import time
 
+from wsp.harness.profile import ModelProfile
+
 from typing import TYPE_CHECKING
 from collections.abc import Iterable
 from typing import Any
@@ -44,12 +46,14 @@ class RunContext:
         budget: int,
         min_explanation_words: int = 8,
         artifacts: ScopeArtifacts | None = None,
+        profile: ModelProfile | None = None,
     ) -> None:
         self.dir = os.path.abspath(run_dir)
         self.base, self.store, self.ledger, self.kernel = base, store, ledger, kernel
         self.service, self.registry, self.dev_ids, self.caps = service, registry, set(dev_ids), caps
         self.min_words = min_explanation_words
         self.artifacts = artifacts  # the interpretation files (None in the basic condition)
+        self.profile = profile or ModelProfile.gemma3_270m()  # the model's architecture facts
         self.lock = threading.Lock()  # one tool call at a time
         self._seq = 0
         self.state: Json = {

@@ -13,7 +13,8 @@ class SaeTool(ScopeTool):
     verb = "rebuilds"
     description = (
         "Read the model's residual stream through a sparse autoencoder (SAE) from Gemma Scope. An SAE rewrites "
-        "the 640 numbers a layer outputs at each token as a sparse list of features (a few dozen of 16,384 are "
+        "the numbers a layer outputs at each token (one per model dimension) as a sparse list of features (only a "
+        "small share of the thousands are "
         "nonzero); each feature adds one fixed direction to the residual stream and often has a recognisable "
         "meaning, such as 'a digit comes next'. Mechanistic use: see which features are active at a token you "
         "care about (for example the position before the answer digit) and which output tokens each raises, to "

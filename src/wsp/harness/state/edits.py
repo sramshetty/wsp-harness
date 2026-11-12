@@ -18,6 +18,7 @@ import numpy as np
 
 from wsp.harness.kernel.runtime import stnp
 
+from collections.abc import Mapping
 from typing import Any, Protocol
 from wsp.types import Json
 
@@ -86,8 +87,13 @@ class EditView(Protocol):
 class EditStore:
     """The agent's proposed edits, with the guard that accepts or refuses each one."""
 
-    def __init__(self, base: BaseWeights, edits_dir: str) -> None:
+    def __init__(self, base: BaseWeights, edits_dir: str, protected: Mapping[str, str] | None = None) -> None:
+        """Args:
+        base: the unedited weights.
+        edits_dir: where the kernel's read-only mirror and the hash chain live.
+        protected: tensor names that may not be edited, with the reason (default: the Gemma names, `FORBIDDEN`)."""
         self.base, self.dir = base, edits_dir
+        self.protected = dict(FORBIDDEN if protected is None else protected)
         os.makedirs(edits_dir, exist_ok=True)
         self.edits: dict[str, np.ndarray] = {}  # name -> float32 array (bfloat16-rounded)
         self._bits: dict[str, np.ndarray] = {}  # name -> uint16 bits
@@ -135,8 +141,8 @@ class EditStore:
 
     def save_edit(self, name: str, tensor: Any) -> Json:
         """Guard and store an edit of `name`; raises if refused."""
-        if name in FORBIDDEN:
-            raise EditRefused(f"save_edit refused: {name} is {FORBIDDEN[name]}; edits to it are not allowed")
+        if name in self.protected:
+            raise EditRefused(f"save_edit refused: {name} is {self.protected[name]}; edits to it are not allowed")
         if name not in self.base.names():
             raise EditRefused(
                 f"save_edit refused: unknown tensor name {name!r} (only the model's own tensors can change)"
