@@ -1,0 +1,72 @@
+# Replicating the experiments
+
+## What you need
+- Linux or WSL, a CUDA GPU (the model is small; a run uses a few GB), 16 GB of RAM, about 20 GB of free disk for the
+  Python environment and the model cache, plus 1 to 2 GB for each agent run, and `bubblewrap` (`apt install bubblewrap`)
+  for the agent sandbox.
+- Python 3.11 and [`uv`](https://docs.astral.sh/uv/).
+- A Hugging Face account that has accepted the Gemma license, and an Anthropic API key with a spend cap.
+
+## Install
+```
+uv sync                  # default groups: dev and the Claude Agent SDK
+uv run hf auth login     # for the gated model
+```
+The model (`google/gemma-3-270m-it`, revision `ac82b4e820549b854eebf28ce6dedaf9fdfa17b3`) downloads on first use.
+Set `HF_HOME` if the model cache should live somewhere other than your home folder.
+
+## Recreate and verify the data
+```
+uv run python scripts/replicate_data.py          # writes results/synth/v1, or checks it if it exists
+```
+The generator is deterministic (standard library, seed 0). The script freezes the dev, held-out and two transfer
+splits and checks their SHA-256 against the values pinned in `src/wsp/synth/data.py`:
+
+| file | sha256 |
+|---|---|
+| dev.jsonl.gz | cc596389b55b44ca2799ffcbf195297617793d94c9b97a6039e2c32fd6025756 |
+| heldout.jsonl.gz | b334cc1eee7d7fc47ccc54aacabcba5ddd6e420b68cb784bef32bb5cbb1467c3 |
+| transfer_t1.jsonl.gz | 21e0956ac4ff3fc922845bbdaeb1139e82a9fba6d092c4d0a777ac45191ced96 |
+| transfer_t2.jsonl.gz | ddfe108ed63afb8a4daf9869c264f67b69032c4c4353b474698eb3c43b1a1337 |
+
+A frozen version is never edited: a change is a new version. The tests regenerate the data into a temporary folder
+when `results/synth` is absent.
+
+## Check the install
+```
+uv run pytest tests -q
+```
+GPU tests skip without CUDA.
+
+## Run an agent
+Keep the API key in a file with mode 600 outside the repository, then:
+```
+uv run python scripts/run_agent.py --run-dir ~/wsp_runs/agent/run1 --task task \
+    --model claude-haiku-5-5 --budget 60 --max-turns 300 --api-key-file /path/to/key
+```
+The run folder must not exist. The agent gets the dev split and a budget of model calls; at the end the final edit
+is scored on the whole held-out split, paired against the unedited model. Outputs are in the run folder
+(`run/evaluation.json`, `run/events.jsonl`, `harness.log`). Options: `--lora --lora-required`, `--hooks`,
+`--hooks-guidance {none,hint,recipe,recipe_exact}`, `--eval-heldout N`; `--evaluate-only` re-scores a finished run.
+A Haiku run costs about $0.5 to $2.
+
+## What to expect
+- The unedited model's exact match on the held-out set (2,671 items) is about 50.8% (it varies by about 0.2 points
+  between GPUs).
+- Agent runs are stochastic: compare several runs and report standard errors, not single numbers.
+- Re-scoring a saved edit is deterministic apart from small bfloat16 differences between GPUs.
+- `results/FINDINGS.md` lists what we found and how each claim was measured.
+
+## Optional components
+Interpretation tools (sparse autoencoders and transcoders from Gemma Scope):
+```
+uv sync --group interp
+uv run python scripts/fetch_scope.py --calibrate      # downloads and hashes the files; needs the GPU
+```
+then add `--interp` to `run_agent.py`.
+
+Repair task (a checkpoint with four damaged MLP neurons):
+```
+uv run python scripts/make_fault.py --out-dir ~/wsp_runs/l4/fault1
+```
+then run with `--task repair --model-dir ~/wsp_runs/l4/fault1/damaged`.
