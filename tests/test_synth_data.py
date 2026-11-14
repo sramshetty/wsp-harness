@@ -56,3 +56,22 @@ def test_same_code_and_seed_give_byte_identical_files_and_a_new_seed_does_not(tm
 def test_verify_passes_on_an_untouched_version(tmp_path):
     synth_data.freeze("t", 0, root=str(tmp_path), specs=SPECS)  # Pins: the happy path
     assert synth_data.verify("t", root=str(tmp_path))["version"] == "t"
+
+
+def test_the_pinned_checksums_cover_exactly_the_frozen_split_files(tmp_path):
+    # Pins: regenerating v1 gives the pinned SHA-256 for every split file, and the pins name no other file.
+    synth_data.freeze("v1", 0, root=str(tmp_path))
+    synth_data.check_frozen("v1", str(tmp_path))
+    files = {entry["file"] for entry in synth_data.manifest("v1", str(tmp_path))["files"].values()}
+    assert files == set(synth_data.FROZEN_SHA256["v1"])
+
+
+def test_a_changed_split_file_or_an_unpinned_version_fails_the_pinned_check(tmp_path):
+    # Pins: one altered byte, or a version without pins, is refused and never accepted silently.
+    synth_data.freeze("v1", 0, root=str(tmp_path))
+    with open(tmp_path / "v1" / "dev.jsonl.gz", "ab") as file:
+        file.write(b"x")
+    with pytest.raises(ValueError, match="dev.jsonl.gz"):
+        synth_data.check_frozen("v1", str(tmp_path))
+    with pytest.raises(ValueError, match="no checksums"):
+        synth_data.check_frozen("v2", str(tmp_path))

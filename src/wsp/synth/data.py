@@ -129,6 +129,32 @@ def verify(version: str, root: str | None = None) -> Json:
     return manifest_data
 
 
+# the SHA-256 of each split file of a frozen version, so data regenerated elsewhere can be shown to be the same
+FROZEN_SHA256 = {
+    "v1": {
+        "dev.jsonl.gz": "cc596389b55b44ca2799ffcbf195297617793d94c9b97a6039e2c32fd6025756",
+        "heldout.jsonl.gz": "b334cc1eee7d7fc47ccc54aacabcba5ddd6e420b68cb784bef32bb5cbb1467c3",
+        "transfer_t1.jsonl.gz": "21e0956ac4ff3fc922845bbdaeb1139e82a9fba6d092c4d0a777ac45191ced96",
+        "transfer_t2.jsonl.gz": "ddfe108ed63afb8a4daf9869c264f67b69032c4c4353b474698eb3c43b1a1337",
+    }
+}
+
+
+def check_frozen(version: str, root: str | None = None) -> None:
+    """Raise ValueError unless every split file of `version` has the SHA-256 pinned in FROZEN_SHA256.
+
+    Args:
+        version: data version.
+        root: data directory (default ROOT).
+    """
+    pinned = FROZEN_SHA256.get(version)
+    if pinned is None:
+        raise ValueError(f"no checksums are pinned for version {version!r}")
+    wrong = [name for name, digest in pinned.items() if sha256(os.path.join(root or ROOT, version, name)) != digest]
+    if wrong:
+        raise ValueError(f"{version}: {wrong} do not match the pinned SHA-256")
+
+
 def load(version: str, split: str, root: str | None = None, check: bool = True) -> list[Item]:
     """Items of one split of a data version, checksum-verified (check=False to skip).
 
