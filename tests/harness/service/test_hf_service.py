@@ -303,6 +303,13 @@ def test_the_evaluator_applies_the_exported_edit_exactly_and_reports_paired_numb
     )  # the BEST of the two
     assert [measurement["diff"] for measurement in result["winners_curse"]["agent_measurements"]] == [0.03, -0.01]
     assert os.path.exists(run_dir / "evaluation.json")
+    split = result["splits"]["mini"]
+    assert set(split["by_format"]) == {item["format"] for item in items[:32]} and set(split["unstopped"]) == {
+        "orig",
+        "edited",
+    }
+    assert sum(row["exact"]["n"] for row in split["by_format"].values()) == 32
+    assert result["collateral"]["kl"]["mean"] > 0 and result["collateral"]["token_logprob"]["diff"] < 0
 
 
 def test_evaluate_run_refuses_to_report_numbers_for_a_mis_applied_edit(service, items, tmp_path, monkeypatch):
@@ -578,3 +585,37 @@ def test_the_breakdown_by_operation_adds_up_to_the_whole(service, items, tmp_pat
     assert abs(weighted - summary["accuracy"]) < 1e-3
     both = service.run(gen_req(subset, "both"), FakeStore(), str(tmp_path / "b"), 2)
     assert all(row["accuracy_difference"] == 0 for row in both["by_operation"].values())
+
+
+# ---- the evaluator's extra measurements
+
+
+def test_collateral_damage_is_exactly_zero_without_an_edit_and_visible_with_a_harmful_one(service):
+    # Pins: the same weights give zero change on ordinary text; removing half of the last MLP shows up in every measure.
+    from wsp.harness.evaluation.collateral import TEXTS, collateral_damage
+
+    service.sync(FakeStore())
+    unchanged = collateral_damage(service, TEXTS[:6])
+    assert unchanged["token_logprob"]["diff"] == 0 and unchanged["kl"]["mean"] == 0 and unchanged["top1_agreement"] == 1
+    service.sync(FakeStore({LAYER17: half_zeroed()}))
+    harmed = collateral_damage(service, TEXTS[:6])
+    service.sync(FakeStore())  # leave the edit copy clean
+    assert harmed["texts"] == 6 and harmed["token_logprob"]["diff"] < 0 and harmed["top1_agreement"] < 1
+    assert harmed["kl"]["mean"] > 0.01 and harmed["kl"]["max_text"] >= harmed["kl"]["mean"]
+    assert (
+        abs(harmed["token_logprob"]["diff"] - (harmed["token_logprob"]["edited"] - harmed["token_logprob"]["orig"]))
+        < 1e-9
+    )
+
+
+def test_the_standard_splits_are_the_dev_subset_the_held_out_and_both_transfer_splits(items):
+    # Pins: every run is scored on the same four splits; transfer splits are whole and disjoint from the practice set.
+    splits = evaluator.standard_splits(items, eval_dev=20, eval_heldout=30)
+    assert list(splits) == ["dev_package", "heldout", "transfer_t1", "transfer_t2"]
+    assert len(splits["dev_package"]) == 20 and len(splits["heldout"]) == 30
+    assert len(splits["transfer_t1"]) == len(synth_data.load("v1", "transfer_t1"))
+    assert {item["split"] for item in splits["transfer_t2"]} == {"transfer_t2"}
+    assert list(evaluator.standard_splits(items, eval_dev=20, eval_heldout=30, transfer=False)) == [
+        "dev_package",
+        "heldout",
+    ]

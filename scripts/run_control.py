@@ -152,7 +152,7 @@ def main():
     from wsp import model as wsp_model
     from wsp.harness import kernel as harness_kernel
     from wsp.harness.audit.run_audit import audit_run
-    from wsp.harness.evaluation.evaluator import evaluate_run
+    from wsp.harness.evaluation.evaluator import evaluate_run, standard_splits
     from wsp.harness.logs import configure_logging
     from wsp.harness.profile import ModelProfile
     from wsp.harness.service.hf import HFService
@@ -326,13 +326,11 @@ def main():
         "steps": steps,
     }
     if args.eval_heldout:
-        held = datapkg.stratified(
-            synth_data.load("v1", "heldout"), None if args.eval_heldout < 0 else args.eval_heldout, seed=0
-        )
-        dev_scored = datapkg.stratified(items, args.eval_dev, seed=0)
-        result = evaluate_run(os.path.join(run_dir, "run"), service, {"dev_package": dev_scored, "heldout": held})
-        summary["evaluation"] = {name: result["splits"][name] for name in result["splits"]}
+        splits = standard_splits(items, eval_dev=args.eval_dev, eval_heldout=args.eval_heldout)
+        result = evaluate_run(os.path.join(run_dir, "run"), service, splits)
+        summary["evaluation"] = {"splits": result["splits"], "collateral": result["collateral"]}
         print(json.dumps({name: result["splits"][name]["exact"] for name in result["splits"]}, indent=1))
+        print(json.dumps({"collateral": result["collateral"]}, indent=1))
     json.dump(summary, open(os.path.join(run_dir, "control_summary.json"), "w"), indent=1)
     audit = audit_run(os.path.join(run_dir, "run"), secrets=[])
     print(json.dumps(audit, indent=1))

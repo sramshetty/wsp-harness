@@ -51,7 +51,8 @@ uv run python scripts/run_agent.py --run-dir ~/wsp_runs/agent/run1 --task task \
     --model claude-haiku-5-5 --budget 60 --max-turns 300 --api-key-file /path/to/key
 ```
 The run folder must not exist. The agent gets the dev split and a budget of model calls; at the end the final edit
-is scored on the whole held-out split, paired against the unedited model. Outputs are in the run folder
+is scored on the whole held-out split, paired against the unedited model, and also on the two transfer splits
+(unseen word templates; operand sizes outside the practice range) and on ordinary text, to show collateral damage. Outputs are in the run folder
 (`run/evaluation.json`, `run/events.jsonl`, `harness.log`). Options: `--lora --lora-required`, `--hooks`,
 `--hooks-guidance {none,hint,recipe,recipe_exact}`, `--eval-heldout N`; `--evaluate-only` re-scores a finished run.
 A Haiku run costs about $0.5 to $2.

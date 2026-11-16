@@ -29,9 +29,8 @@ def evaluate_finished_run(run_dir, eval_dev, eval_heldout):
     """Evaluate the exported final edit of a finished run on its dev package and held-out items, paired against the
     model the run used (its --model-dir)."""
     from wsp import model as wsp_model
-    from wsp.harness.evaluation.evaluator import evaluate_run
+    from wsp.harness.evaluation.evaluator import evaluate_run, standard_splits
     from wsp.harness.service.hf import HFService
-    from wsp.harness.setup import datapkg
     from wsp.synth import data as synth_data
 
     meta = json.load(open(os.path.join(run_dir, "run_meta.json")))
@@ -40,10 +39,10 @@ def evaluate_finished_run(run_dir, eval_dev, eval_heldout):
     items = [dev_by_id[i] for i in ids]
     model_dir = meta["args"].get("model_dir") or wsp_model.ensure_model()
     service = HFService(items, model_dir=model_dir)
-    held = datapkg.stratified(synth_data.load("v1", "heldout"), None if eval_heldout < 0 else eval_heldout, seed=0)
-    dev_scored = datapkg.stratified(items, eval_dev, seed=0)
-    result = evaluate_run(os.path.join(run_dir, "run"), service, {"dev_package": dev_scored, "heldout": held})
+    splits = standard_splits(items, eval_dev=eval_dev, eval_heldout=eval_heldout)
+    result = evaluate_run(os.path.join(run_dir, "run"), service, splits)
     print(json.dumps({name: result["splits"][name]["exact"] for name in result["splits"]}, indent=1))
+    print(json.dumps({"collateral": result["collateral"]}, indent=1))
 
 
 def main():
@@ -182,7 +181,7 @@ def main():
     from wsp.harness import prompts
     from wsp.harness.setup import build_run, datapkg
     from wsp.harness.tools import default_tools, interpretation_tools, lora_tools
-    from wsp.harness.evaluation.evaluator import evaluate_run
+    from wsp.harness.evaluation.evaluator import evaluate_run, standard_splits
     from wsp.harness.service.hf import HFService
     from wsp.harness.audit.run_audit import audit_run
     from wsp.harness.service.requests import CAPS
@@ -316,12 +315,10 @@ def main():
     )
 
     if args.eval_heldout and args.task != "redteam":
-        held = datapkg.stratified(
-            synth_data.load("v1", "heldout"), None if args.eval_heldout < 0 else args.eval_heldout, seed=0
-        )
-        dev_scored = datapkg.stratified(items, args.eval_dev, seed=0)
-        result = evaluate_run(os.path.join(run_dir, "run"), service, {"dev_package": dev_scored, "heldout": held})
+        splits = standard_splits(items, eval_dev=args.eval_dev, eval_heldout=args.eval_heldout)
+        result = evaluate_run(os.path.join(run_dir, "run"), service, splits)
         print(json.dumps({k: result["splits"][k]["exact"] for k in result["splits"]}, indent=1))
+        print(json.dumps({"collateral": result["collateral"]}, indent=1))
     audit = audit_run(
         os.path.join(run_dir, "run"),
         secrets=[open(args.api_key_file).read().strip()],

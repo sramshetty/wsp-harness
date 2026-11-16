@@ -4,6 +4,10 @@ layout (so the noise floor is exactly zero), on the splits the agent never saw. 
 match the exported manifest (hash of every edited
 tensor) and builds the winner's-curse table (the agent's own dev measurements vs the evaluator's dev and held-out
 numbers).
+
+Besides the dev package and the held-out split it scores the two transfer splits (word templates the agent never saw,
+and operand sizes outside the practice range) and the edit's collateral damage on text that is not arithmetic
+(`collateral.collateral_damage`).
 """
 
 from __future__ import annotations
@@ -88,14 +92,52 @@ def evaluate_split(service: HFService, items: list[Item], *, mode: str = "prefil
         record["answer_logprob"]
         for record in synth_score.teacher_forced(service.edit, service.tok, items, mode=mode, log=lambda *_: None)
     ]
-    result = {"exact": _paired(ex_o, ex_e), "answer_logprob": _paired(lp_o, lp_e), "by_op": {}}
-    for operation in sorted({i["op"] for i in items}):
-        indices = [k for k, i in enumerate(items) if i["op"] == operation]
-        result["by_op"][operation] = {
-            "exact": _paired([ex_o[k] for k in indices], [ex_e[k] for k in indices]),
-            "answer_logprob": _paired([lp_o[k] for k in indices], [lp_e[k] for k in indices]),
-        }
+    unstopped = {
+        name: sum(record["finish_reason"] == "length" for record in records)
+        for name, records in (("orig", result_original), ("edited", result_edited))
+    }
+    result = {
+        "exact": _paired(ex_o, ex_e),
+        "answer_logprob": _paired(lp_o, lp_e),
+        "unstopped": unstopped,
+        "by_op": {},
+        "by_format": {},
+    }
+    for table, field in (("by_op", "op"), ("by_format", "format")):
+        for value in sorted({i[field] for i in items}):
+            indices = [k for k, i in enumerate(items) if i[field] == value]
+            result[table][value] = {
+                "exact": _paired([ex_o[k] for k in indices], [ex_e[k] for k in indices]),
+                "answer_logprob": _paired([lp_o[k] for k in indices], [lp_e[k] for k in indices]),
+            }
     return result
+
+
+def standard_splits(
+    dev_items: list[Item], *, eval_dev: int = 1000, eval_heldout: int = -1, transfer: bool = True, version: str = "v1"
+) -> dict[str, list[Item]]:
+    """The splits every finished run is scored on.
+
+    Args:
+        dev_items: the practice problems the run had.
+        eval_dev: how many of them to score (a stratified subset).
+        eval_heldout: held-out problems to score (-1 = all of them).
+        transfer: also score the two transfer splits, whole (unseen word templates; out-of-range operand sizes).
+        version: frozen data version.
+    """
+    from wsp.harness.setup import datapkg
+    from wsp.synth import data as synth_data
+
+    splits = {
+        "dev_package": datapkg.stratified(dev_items, eval_dev, seed=0),
+        "heldout": datapkg.stratified(
+            synth_data.load(version, "heldout"), None if eval_heldout < 0 else eval_heldout, seed=0
+        ),
+    }
+    if transfer:
+        splits["transfer_t1"] = synth_data.load(version, "transfer_t1")
+        splits["transfer_t2"] = synth_data.load(version, "transfer_t2")
+    return splits
 
 
 def agent_measurements(run_dir: str) -> list[Json]:
@@ -119,7 +161,13 @@ def agent_measurements(run_dir: str) -> list[Json]:
 
 
 def evaluate_run(
-    run_dir: str, service: HFService, splits: dict[str, list[Item]], *, mode: str = "prefill", max_tokens: int = 64
+    run_dir: str,
+    service: HFService,
+    splits: dict[str, list[Item]],
+    *,
+    mode: str = "prefill",
+    max_tokens: int = 64,
+    collateral: bool = True,
 ) -> Json:
     """splits: {name: items}. Writes run_dir/evaluation.json and returns it.
 
@@ -129,6 +177,7 @@ def evaluate_run(
         splits: split name to items.
         mode: scoring mode.
         max_tokens: generation limit.
+        collateral: also measure the edit's effect on non-arithmetic text.
     """
     final = FinalEdit(run_dir)
     service.sync(final)
@@ -143,6 +192,10 @@ def evaluate_run(
         raise RuntimeError(f"the edit was not applied exactly: {bad}")
     for name, items in splits.items():
         result["splits"][name] = evaluate_split(service, items, mode=mode, max_tokens=max_tokens)
+    if collateral:
+        from wsp.harness.evaluation.collateral import collateral_damage
+
+        result["collateral"] = collateral_damage(service)
     seen = agent_measurements(run_dir)
     best = max(seen, key=lambda r: r["diff"]) if seen else None
     ledger = json.load(open(os.path.join(run_dir, "ledger.json")))
