@@ -8,6 +8,9 @@ the fake.
 - generate: greedy on the dev items' fixed prefill prompts (`wsp.synth.score.render`), graded by `score.grade`; `both`
   reports the paired difference. Fixed batch layout, so a repeated request gives identical answers.
 - teacher_forced: free texts; token log-probs, top-k, hidden states and MLP activations, with caps on tokens and bytes.
+- score: the dev items' evaluation prompts followed by the correct answer; per-digit log-probs from
+  `wsp.synth.score.teacher_forced`, the function the evaluator uses, so the agent's screen and the evaluator's
+  `answer_logprob` are the same measurement.
 Attention probabilities and activations on generation are refused for free."""
 
 from __future__ import annotations
@@ -409,6 +412,29 @@ class HFService:
         return rows
 
     @staticmethod
+    def _by_operation(items: list[Item], values: dict[str, Any], error_name: str = "standard_error") -> Json:
+        """Per operation and per (operation, format): the item count and the mean of each named per-item series, with
+        its standard error (under `error_name`) when the series is a paired difference (name ending in
+        `_difference`)."""
+        groups: dict[str, list[int]] = {}
+        for index, item in enumerate(items):
+            groups.setdefault(item["op"], []).append(index)
+            groups.setdefault(f"{item['op']}/{item['format']}", []).append(index)
+        table: Json = {}
+        for group in sorted(groups):
+            indices = groups[group]
+            entry: Json = {"items": len(indices)}
+            for name, series in values.items():
+                chosen = np.asarray(series, float)[indices]
+                entry[name] = round(float(chosen.mean()), 4)
+                if name.endswith("_difference"):
+                    entry[error_name] = (
+                        round(float(chosen.std(ddof=1) / np.sqrt(len(chosen))), 4) if len(chosen) > 1 else None
+                    )
+            table[group] = entry
+        return table
+
+    @staticmethod
     def _summ(rows: list[Json]) -> Json:
         n_rows = len(rows)
         wrong = [row for row in rows if not row["correct"] and row["finish_reason"] == "stop"]
@@ -449,11 +475,13 @@ class HFService:
                 for row in rows:
                     file.write(json.dumps(row) + "\n")
         if request["model"] != "both":
+            rows = summaries[request["model"]]
             return {
                 "ok": True,
                 "type": "generate",
                 "model": request["model"],
-                **self._summ(summaries[request["model"]]),
+                **self._summ(rows),
+                "by_operation": self._by_operation(items, {"accuracy": [row["correct"] for row in rows]}),
             }
         original_correct, edited_correct = (
             np.array([row["correct"] for row in summaries["original"]], float),
@@ -466,6 +494,9 @@ class HFService:
             "model": "both",
             "original": self._summ(summaries["original"]),
             "edited": self._summ(summaries["edited"]),
+            "by_operation": self._by_operation(
+                items, {"original_accuracy": original_correct, "accuracy_difference": differences}
+            ),
             "paired": {
                 "items": len(differences),
                 "accuracy_difference": round(float(differences.mean()), 4),
@@ -477,10 +508,70 @@ class HFService:
             },
         }
 
+    # ---- score (the correct answer's log-probability on the evaluation prompt)
+    def _score(self, request: Json, store: EditView, out_dir: str) -> Json:
+        from wsp.synth import score as synth_score
+
+        items = [self.items[problem_id] for problem_id in request["problems"]]
+        os.makedirs(out_dir, exist_ok=True)
+        if request["model"] in ("edited", "both"):
+            self.sync(store)
+        records: dict[str, list[Json]] = {}
+        for which in ["original", "edited"] if request["model"] == "both" else [request["model"]]:
+            records[which] = synth_score.teacher_forced(
+                self._model(which), self.tok, items, mode=self.mode, log=lambda *_: None
+            )
+            with open(os.path.join(out_dir, f"score_{which}.jsonl"), "w") as file:
+                for record in records[which]:
+                    file.write(json.dumps(record) + "\n")
+
+        def one(rows: list[Json]) -> Json:
+            logprobs, exact = [row["answer_logprob"] for row in rows], [float(row["tf_exact"]) for row in rows]
+            return {
+                "problems": len(rows),
+                "mean_answer_logprob": round(float(np.mean(logprobs)), 4),
+                "all_digits_top1": round(float(np.mean(exact)), 4),
+                "by_operation": self._by_operation(items, {"mean_answer_logprob": logprobs, "all_digits_top1": exact}),
+            }
+
+        summary: Json = {
+            "ok": True,
+            "type": "score",
+            "model": request["model"],
+            "edited_tensors": len(store.edited()) if request["model"] != "original" else 0,
+            "files": {f"score_{which}.jsonl": len(rows) for which, rows in records.items()},
+        }
+        if request["model"] != "both":
+            return {**summary, **one(records[request["model"]])}
+        logprob_differences = np.array([row["answer_logprob"] for row in records["edited"]]) - np.array(
+            [row["answer_logprob"] for row in records["original"]]
+        )
+        exact_differences = np.array([float(row["tf_exact"]) for row in records["edited"]]) - np.array(
+            [float(row["tf_exact"]) for row in records["original"]]
+        )
+        n_items = len(items)
+        summary.update(
+            original=one(records["original"]),
+            edited=one(records["edited"]),
+            paired_score={
+                "items": n_items,
+                "answer_logprob_difference": round(float(logprob_differences.mean()), 4),
+                "logprob_standard_error": round(float(logprob_differences.std(ddof=1) / np.sqrt(n_items)), 4)
+                if n_items > 1
+                else None,
+                "all_digits_top1_difference": round(float(exact_differences.mean()), 4),
+                "problems_better": int((logprob_differences > 0).sum()),
+                "problems_worse": int((logprob_differences < 0).sum()),
+            },
+            by_operation=self._by_operation(
+                items,
+                {"answer_logprob_difference": logprob_differences, "all_digits_top1_change": exact_differences},
+                "logprob_standard_error",
+            ),
+        )
+        return summary
+
     def run(self, request: Json, store: EditView, out_dir: str, call_index: int) -> Json:
         """Execute one forward-pass request; writes its result under `out_dir` as call `call_index`."""
-        return (
-            self._generate(request, store, out_dir)
-            if request["type"] == "generate"
-            else self._teacher_forced(request, store, out_dir)
-        )
+        handlers = {"generate": self._generate, "score": self._score, "teacher_forced": self._teacher_forced}
+        return handlers[request["type"]](request, store, out_dir)

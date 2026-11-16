@@ -225,6 +225,8 @@ def test_feedback_policy_is_enforced_on_what_the_agent_receives(tmp_path, model_
         assert (
             "mean_token_logprob" in open(os.path.join(server.dir, "requests", "fwd_1.done.json")).read()
         )  # logged in full for us, not shown to the agent
+        refused = forward(server, {"type": "score", "model": "original", "problems": GEN["problems"]}, WHY)
+        assert refused.startswith("Refused (free)") and server.ledger.used == 2  # a score is log-prob feedback
     finally:
         server.close()
 

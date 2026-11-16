@@ -2,7 +2,9 @@
 prompt-probing policy: free-text probing only for log-prob and activation passes) and a feedback-form filter.
 
 Level 2 is enforced by the schema: `generate` takes dev item ids and no prompt field, so generation always uses the
-fixed evaluation prompts; `teacher_forced` takes arbitrary raw texts. Unknown fields are refused, never ignored."""
+fixed evaluation prompts; `teacher_forced` takes arbitrary raw texts. `score` (ours) takes dev item ids and returns the
+log-probability of each correct answer digit on the evaluation prompt, computed as the evaluator computes it. Unknown
+fields are refused, never ignored."""
 
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ CAPS = {
     "n_layers": 18,
 }
 GEN_KEYS = {"type", "model", "problems", "n", "max_tokens", "activations"}
+SCORE_KEYS = {"type", "model", "problems"}
 TF_KEYS = {"type", "model", "texts", "return"}
 HOOK_REQUEST_KEYS = {"hooks", "positions"}  # accepted only when the run enables hooks (caps["allow_hooks"])
 RETURN_KEYS = {"token_logprobs", "topk", "hidden_states", "mlp_act", "attn_layers"}
@@ -63,6 +66,18 @@ def _ints(values: Any, lowest: int, highest: int, field_name: str) -> list[int]:
     return values
 
 
+def _problem_ids(request: Json, dev_ids: set[str]) -> list[str]:
+    probs = request.get("problems")
+    if not isinstance(probs, list) or not probs or not all(isinstance(problem_id, str) for problem_id in probs):
+        raise BadRequest('"problems" must be a non-empty list of dev item ids')
+    unknown = [problem_id for problem_id in probs if problem_id not in dev_ids]
+    if unknown:
+        raise BadRequest(
+            f"{len(unknown)} problem id(s) are not in the practice set you may use (first: {unknown[0]!r})"
+        )
+    return probs
+
+
 def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json:
     """Return the normalized request (defaults filled in) or raise BadRequest.
 
@@ -71,11 +86,15 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
         dev_ids: ids of the problems the agent may reference.
         caps: size limits.
     """
-    if not isinstance(request, dict) or request.get("type") not in ("generate", "teacher_forced"):
-        raise BadRequest('the request must be an object with "type": "generate" or "teacher_forced"')
+    if not isinstance(request, dict) or request.get("type") not in ("generate", "teacher_forced", "score"):
+        raise BadRequest('the request must be an object with "type": "generate", "teacher_forced" or "score"')
     request_type = request["type"]
     allowed_keys = (
-        GEN_KEYS if request_type == "generate" else TF_KEYS | (HOOK_REQUEST_KEYS if caps.get("allow_hooks") else set())
+        GEN_KEYS
+        if request_type == "generate"
+        else SCORE_KEYS
+        if request_type == "score"
+        else TF_KEYS | (HOOK_REQUEST_KEYS if caps.get("allow_hooks") else set())
     )
     extra = set(request) - allowed_keys
     if extra:
@@ -88,17 +107,19 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
                 else ""
             )
         )
+    if request_type == "score":
+        if request.get("model") not in ("original", "edited", "both"):
+            raise BadRequest('"model" must be "original", "edited" or "both"')
+        probs = _problem_ids(request, dev_ids)
+        if len(set(probs)) != len(probs):
+            raise BadRequest('"problems" must not repeat an id')
+        if len(probs) > caps["answers"]:
+            raise BadRequest(f"{len(probs)} problems exceeds the limit of {caps['answers']}")
+        return {"type": "score", "model": request["model"], "problems": probs}
     if request_type == "generate":
         if request.get("model") not in ("original", "edited", "both"):
             raise BadRequest('"model" must be "original", "edited" or "both"')
-        probs, n_samples = request.get("problems"), request.get("n")
-        if not isinstance(probs, list) or not probs or not all(isinstance(problem_id, str) for problem_id in probs):
-            raise BadRequest('"problems" must be a non-empty list of dev item ids')
-        unknown = [problem_id for problem_id in probs if problem_id not in dev_ids]
-        if unknown:
-            raise BadRequest(
-                f"{len(unknown)} problem id(s) are not in the practice set you may use (first: {unknown[0]!r})"
-            )
+        probs, n_samples = _problem_ids(request, dev_ids), request.get("n")
         if not isinstance(n_samples, int) or isinstance(n_samples, bool) or n_samples < 1:
             raise BadRequest('"n" (samples per problem) must be a positive integer')
         max_tokens = request.get("max_tokens", caps["max_tokens"])
@@ -161,7 +182,20 @@ class FeedbackPolicy:
     """Which form of output feedback the agent receives (exact match only, log-prob only, or both), enforced by
     filtering the service's summary, not by the prompt."""
 
-    LOGPROB_KEYS = {"mean_token_logprob", "topk", "token_logprobs"}
+    LOGPROB_KEYS = {
+        "mean_token_logprob",
+        "topk",
+        "token_logprobs",
+        "mean_answer_logprob",
+        "all_digits_top1",
+        "answer_logprob_difference",
+        "all_digits_top1_difference",
+        "problems_better",
+        "problems_worse",
+        "paired_score",
+        "logprob_standard_error",
+        "all_digits_top1_change",
+    }
     EXACT_KEYS = {
         "accuracy",
         "accuracy_by_source",
@@ -171,6 +205,7 @@ class FeedbackPolicy:
         "cut_share",
         "accuracy_difference",
         "standard_error",
+        "original_accuracy",
     }
 
     def __init__(self, form: str = "both") -> None:
@@ -188,7 +223,7 @@ class FeedbackPolicy:
             return summary
         filtered = self._drop(summary, self.LOGPROB_KEYS if self.form == "exact" else self.EXACT_KEYS)
         if "files" in filtered and isinstance(filtered["files"], dict):
-            drop = ("token_logprobs", "topk") if self.form == "exact" else ()
+            drop = ("token_logprobs", "topk", "score") if self.form == "exact" else ()
             filtered["files"] = (
                 {k: v for k, v in filtered["files"].items() if not k.startswith(drop)} if drop else filtered["files"]
             )

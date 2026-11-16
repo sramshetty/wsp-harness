@@ -30,7 +30,9 @@ class ForwardPassTool(Tool):
     description = (
         "Run the model through the forward-pass tool (costs one unit of your budget when it returns; "
         "failed or identical requests are free). Request types: "
-        "generate (model original|edited|both, problems = practice ids, n, max_tokens, activations) and teacher_forced "
+        "generate (model original|edited|both, problems = practice ids, n, max_tokens, activations), score "
+        "(model original|edited|both, problems = practice ids: the log-probability of each correct answer digit on "
+        "the evaluation prompt) and teacher_forced "
         "(model original|edited, texts = a list or a /work JSON file holding one, return)."
     )
     properties = {"request": {"type": "object"}}
@@ -55,6 +57,8 @@ class ForwardPassTool(Tool):
                 {**context.caps, "allow_hooks": self.hooks_enabled},
             )
             validated = attach_values_files(context, validated)
+            if validated["type"] == "score" and self.policy.form == "exact":
+                raise BadRequest("score requests return log-probabilities, which this run does not give")
         except BadRequest as exception:
             context.refuse("bad_request", self.name, error=str(exception))
             return f"Refused (free): {exception}"

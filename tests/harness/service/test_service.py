@@ -31,6 +31,39 @@ def test_teacher_forced_accepts_arbitrary_texts_but_not_unknown_return_keys():
         validate_request({**TF, "return": {"gradients": True}}, DEV)
 
 
+SCORE = {"type": "score", "model": "both", "problems": ["d1", "d2"]}
+
+
+def test_a_score_request_takes_practice_ids_and_nothing_else():
+    # Pins: score is by problem id (no texts, no prompt), each id once, within the answers cap, dev ids only.
+    assert validate_request(SCORE, DEV) == SCORE
+    for bad, pattern in (
+        ({**SCORE, "texts": ["x"]}, "unknown field"),
+        ({**SCORE, "problems": ["d1", "d1"]}, "repeat"),
+        ({**SCORE, "problems": ["heldout:1"]}, "not in the practice set"),
+        ({**SCORE, "model": "all"}, "original"),
+        ({**SCORE, "problems": []}, "non-empty"),
+    ):
+        with pytest.raises(BadRequest, match=pattern):
+            validate_request(bad, DEV)
+    many = [f"p{i}" for i in range(2049)]
+    with pytest.raises(BadRequest, match="exceeds the limit of 2048"):
+        validate_request({**SCORE, "problems": many}, set(many))
+
+
+def test_the_logprob_form_keeps_a_score_summary_and_the_exact_form_empties_it(tmp_path):
+    # Pins: a score summary is log-prob feedback: untouched by the 'logprob' form, stripped by the 'exact' form.
+    class Store:
+        def edited(self):
+            return []
+
+    summary = FakeService().run(validate_request(SCORE, DEV), Store(), str(tmp_path / "s"), 1)
+    assert "paired_score" in summary and "mean_answer_logprob" in summary["original"]
+    assert FeedbackPolicy("logprob").filter(summary) == summary
+    exact = FeedbackPolicy("exact").filter(summary)
+    assert "paired_score" not in exact and "mean_answer_logprob" not in exact["original"]
+
+
 def test_only_dev_problem_ids_are_accepted():
     # Pins the data firewall at the request level: held-out, transfer or invented ids are refused.
     with pytest.raises(BadRequest, match="not in the practice set"):

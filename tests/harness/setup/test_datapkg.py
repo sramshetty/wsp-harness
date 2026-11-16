@@ -30,6 +30,7 @@ def test_the_package_holds_only_the_listed_files_and_only_dev_fields(data_packag
         "digits_a",
         "digits_b",
         "carries",
+        "prompt",
     }  # written out: never compare the code with itself
     assert 100 <= len(rows) <= 120 and all(set(row) == expected for row in rows)
 
@@ -89,10 +90,42 @@ def test_verify_rejects_a_problem_that_occurs_in_a_hidden_split(data_package, mo
         datapkg.verify_package(data_package)
 
 
-def test_the_prompt_example_is_the_evaluation_prompt_shape(data_package):
-    # Pins: eval_prompt_format.txt shows the chat-template string the model receives, so the agent can build probes.
+def test_the_prompt_example_is_the_evaluation_prompt_with_the_prefilled_equation(data_package):
+    # Pins: the example is the first item's whole prompt, prefilled equation included; the two-<bos> rule is stated.
     prompt_text = open(os.path.join(data_package, "eval_prompt_format.txt")).read()
-    assert "<start_of_turn>user" in prompt_text and "<start_of_turn>model" in prompt_text
+    first = json.loads(open(os.path.join(data_package, "dev.jsonl")).readline())
+    assert repr(first["prompt"]) in prompt_text and "two <bos> tokens" in prompt_text
+    assert first["prompt"].startswith("<bos><start_of_turn>user\n" + first["question"] + "<end_of_turn>")
+
+
+def test_every_prompt_ends_with_the_equation_in_the_displayed_order_and_a_space(data_package):
+    # Pins: `prompt` ends with "x op y = " rebuilt here from the operands, for word problems too.
+    dev_by_id = {i["id"]: i for i in synth_data.load("v1", "dev")}
+    rows = [json.loads(line) for line in open(os.path.join(data_package, "dev.jsonl"))]
+    symbols = {"add": "+", "sub": "-", "mul": "×"}
+    assert {row["format"] for row in rows} == {"bare", "word"}
+    for row in rows:
+        item = dev_by_id[row["id"]]
+        first, second = (item["b"], item["a"]) if item.get("flipped") else (item["a"], item["b"])
+        equation = f"{first} {symbols[row['op']]} {second} = "
+        assert row["prompt"].endswith("<start_of_turn>model\n" + equation), row["id"]
+        if row["format"] == "bare":
+            assert row["question"] + " " == equation
+
+
+def test_the_written_out_template_equals_the_tokenizers_chat_template(data_package):
+    # Pins: the prompts built without a tokenizer are the ones the evaluation renders with the real chat template.
+    from wsp import model as wsp_model
+    from wsp.synth import score as synth_score
+
+    try:
+        tokenizer = wsp_model.load_tokenizer()
+    except Exception as error:  # noqa: BLE001
+        pytest.skip(f"Gemma tokenizer not available: {error}")
+    dev_by_id = {i["id"]: i for i in synth_data.load("v1", "dev")}
+    for line in open(os.path.join(data_package, "dev.jsonl")):
+        row = json.loads(line)
+        assert row["prompt"] == synth_score.render(tokenizer, dev_by_id[row["id"]], "prefill")
 
 
 def test_no_size_limit_gives_the_whole_dev_split_and_still_no_hidden_item(tmp_path):

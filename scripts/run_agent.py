@@ -185,7 +185,7 @@ def main():
     os.makedirs(run_dir)
     configure_logging(run_dir, args.log_level)
     data_dir = os.path.join(run_dir, "data")
-    datapkg.build(data_dir, n_problems=args.n_problems or None, seed=0)
+    datapkg.build(data_dir, n_problems=args.n_problems or None, seed=0, tokenizer=wsp_model.load_tokenizer())
     ids = [json.loads(line)["id"] for line in open(os.path.join(data_dir, "dev.jsonl"))]
     dev_by_id = {i["id"]: i for i in synth_data.load("v1", "dev")}
     items = [dev_by_id[i] for i in ids]

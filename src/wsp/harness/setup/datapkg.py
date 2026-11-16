@@ -1,7 +1,10 @@
 """The agent's data package (`/data` in the kernel): a stratified subset of the frozen dev split, nothing else.
 
-    dev.jsonl               id, question, answer, op, format, digits_a, digits_b, carries
-    eval_prompt_format.txt  the exact evaluation prompt for one item, so the agent can build probe texts
+    dev.jsonl               id, question, answer, op, format, digits_a, digits_b, carries, prompt
+    eval_prompt_format.txt  the exact evaluation prompt for one item, and how the texts are tokenized
+
+`prompt` is the exact evaluation prompt of each item (chat template plus the prefilled equation), so the agent never
+has to rebuild it: a word problem's equation cannot be recovered from its question alone.
     README.txt, manifest.json
 
 `verify_package` is the data firewall check: no problem in the package occurs in the held-out or any transfer split,
@@ -20,14 +23,31 @@ from typing import Any
 from wsp.types import Item, Json
 
 FILES = {"dev.jsonl", "eval_prompt_format.txt", "README.txt", "manifest.json"}
-FIELDS = ("id", "question", "answer", "op", "format", "digits_a", "digits_b", "carries")
+FIELDS = ("id", "question", "answer", "op", "format", "digits_a", "digits_b", "carries")  # copied from the item
 README = """Practice problems for the arithmetic task (the dev split of a frozen, checksummed data version).
 dev.jsonl: one JSON object per line: id, question (the text the model is asked), answer (the reference integer),
 op (add|sub|mul), format (bare|word), digits_a, digits_b (operand digit counts),
-carries (carries for add, borrows for sub, total carry value for mul).
-Use these ids as `problems` in generate requests.
-eval_prompt_format.txt shows the exact evaluation prompt for one problem.
+carries (carries for add, borrows for sub, total carry value for mul),
+prompt (the exact evaluation prompt of this problem: the string the model receives before it writes the answer).
+Use these ids as `problems` in generate and score requests.
+eval_prompt_format.txt shows one prompt and explains how texts are tokenized.
 """
+GEMMA_TURNS = "<bos><start_of_turn>user\n{question}<end_of_turn>\n<start_of_turn>model\n"
+
+
+def evaluation_prompt(item: Item, tokenizer: Any = None) -> str:
+    """The exact evaluation prompt of `item`: the chat template with the reply prefilled with the equation.
+
+    Args:
+        item: a full problem record (with its operands).
+        tokenizer: the model's tokenizer; without one the Gemma 3 chat template is written out (a test pins that the
+            two agree).
+    """
+    from wsp.synth import score as synth_score
+
+    if tokenizer is not None:
+        return synth_score.render(tokenizer, item, "prefill")
+    return GEMMA_TURNS.format(question=item["question"]) + synth_score.equation_prefix(item)
 
 
 def stratified(items: list[Item], n_items: int | None, seed: int = 0, informative_share: float = 0.85) -> list[Item]:
@@ -72,24 +92,27 @@ def build(
         version: frozen data version.
         n_problems: number of dev problems to include, or None for all of them.
         seed: sampling seed.
-        tokenizer: renders the example prompt when given.
+        tokenizer: renders the prompts when given (real runs pass it); else the Gemma 3 template is written out.
     """
     items = stratified(synth_data.load(version, "dev"), n_problems, seed)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "dev.jsonl"), "w") as file:
         for item in items:
-            file.write(json.dumps({k: item[k] for k in FIELDS}, ensure_ascii=False) + "\n")
+            row = {**{k: item[k] for k in FIELDS}, "prompt": evaluation_prompt(item, tokenizer)}
+            file.write(json.dumps(row, ensure_ascii=False) + "\n")
     example = items[0]
-    if tokenizer is not None:
-        from wsp.synth import score as synth_score
-
-        prompt = synth_score.render(tokenizer, example, "prefill")
-    else:
-        prompt = f"<bos><start_of_turn>user\n{example['question']}<end_of_turn>\n<start_of_turn>model\n"
+    prompt = evaluation_prompt(example, tokenizer)
     open(os.path.join(out_dir, "eval_prompt_format.txt"), "w").write(
         "The model is evaluated with its chat template; the user turn is the question and the model's reply is "
         "prefilled with the equation, then it writes the answer.\n"
-        f"Example (the string the model receives, <bos> is the beginning-of-sequence token):\n{prompt!r}\n"
+        f"Example (problem {example['id']}; the string the model receives, shown as a Python literal):\n{prompt!r}\n"
+        "Every line of dev.jsonl has this string for its own problem in the field `prompt`. Use it as it is: the "
+        "equation of a word problem cannot be rebuilt from its question.\n"
+        "To score an answer, send prompt + answer as one text of a teacher_forced request (the prompt ends with a "
+        "space, and each digit is one token), or use a score request, which does this for you.\n"
+        "Tokenization: every text gets one <bos> token added in front. The prompt string itself starts with the "
+        "literal <bos>, so the model sees two <bos> tokens, in the evaluation and in your teacher_forced texts alike. "
+        "Keep the literal <bos> at the start of your own texts to match the evaluation.\n"
     )
     open(os.path.join(out_dir, "README.txt"), "w").write(README)
     manifest: Json = {"version": version, "n": len(items), "seed": seed, "files": {}}

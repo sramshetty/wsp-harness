@@ -109,6 +109,31 @@ class FakeService:
                     for _ in lens
                 ],
             }
+        if request["type"] == "score":
+            n_problems = len(request["problems"])
+
+            def scored(shift):
+                return {"problems": n_problems, "mean_answer_logprob": round(-2.0 + shift, 4), "all_digits_top1": 0.4}
+
+            if request["model"] != "both":
+                return {
+                    "ok": True,
+                    "type": "score",
+                    "model": request["model"],
+                    **scored(0.01 * n_edit * (request["model"] == "edited")),
+                }
+            return {
+                "ok": True,
+                "type": "score",
+                "model": "both",
+                "original": scored(0.0),
+                "edited": scored(0.01 * n_edit),
+                "paired_score": {
+                    "items": n_problems,
+                    "answer_logprob_difference": round(0.01 * n_edit, 4),
+                    "logprob_standard_error": round(1.0 / np.sqrt(n_problems), 4),
+                },
+            }
         total = len(request["problems"]) * request["n"]
         base_acc = 0.40 + 0.01 * (seed % 7)
 

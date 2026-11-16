@@ -516,3 +516,65 @@ def test_values_of_the_wrong_width_or_rows_are_refused(service, tmp_path):
     np.save(str(tmp_path / "rows.npy"), np.zeros((4, 640), np.float32))
     with pytest.raises(BadRequest, match="rows"):
         run_hooks(service, tmp_path, [{"point": "L3.attn_post", "action": "add", "values": "/work/rows.npy"}])
+
+
+# ---- score requests and the per-operation breakdown
+
+
+def score_req(items, model="original"):
+    return validate_request(
+        {"type": "score", "model": model, "problems": [i["id"] for i in items]}, {i["id"] for i in items}
+    )
+
+
+def test_a_score_request_gives_the_evaluators_answer_logprob_and_matches_a_plain_forward_pass(service, items, tmp_path):
+    # Pins: score equals the evaluator's function, and its digits an unbatched pass of prompt + answer (to bf16 noise).
+    subset = items[:24]
+    summary = service.run(score_req(subset), FakeStore(), str(tmp_path / "s"), 1)
+    rows = [json.loads(line) for line in open(tmp_path / "s" / "score_original.jsonl")]
+    expected = synth_score.teacher_forced(service.orig, service.tok, subset, log=lambda *_: None)
+    assert [row["id"] for row in rows] == [item["id"] for item in subset]
+    assert [row["answer_logprob"] for row in rows] == [record["answer_logprob"] for record in expected]
+    assert summary["problems"] == 24 and summary["files"] == {"score_original.jsonl": 24}
+    assert abs(summary["mean_answer_logprob"] - np.mean([row["answer_logprob"] for row in rows])) < 1e-4
+    for item, row in zip(subset[:6], rows[:6]):
+        prompt = synth_score.render(service.tok, item, "prefill")
+        digits = reference_logprobs(service, prompt + item["answer"])[-len(item["answer"]) :]
+        assert np.allclose(row["digit_logprobs"], digits, atol=0.6), item["id"]
+        assert abs(row["answer_logprob"] - digits.sum()) < 0.25 * len(item["answer"]) + 0.5
+
+
+def test_a_paired_score_is_zero_without_an_edit_and_negative_with_a_harmful_one(service, items, tmp_path):
+    # Pins the paired score: identical weights give exactly zero; the sign is EDITED - ORIGINAL.
+    subset = items[:24]
+    unchanged = service.run(score_req(subset, "both"), FakeStore(), str(tmp_path / "s0"), 1)
+    assert unchanged["paired_score"]["answer_logprob_difference"] == 0
+    assert unchanged["paired_score"]["problems_better"] == unchanged["paired_score"]["problems_worse"] == 0
+    harmed = service.run(score_req(subset, "both"), FakeStore({LAYER17: half_zeroed()}), str(tmp_path / "s1"), 2)
+    paired = harmed["paired_score"]
+    assert paired["answer_logprob_difference"] < 0 and paired["problems_worse"] > paired["problems_better"]
+    assert (
+        abs(
+            paired["answer_logprob_difference"]
+            - (harmed["edited"]["mean_answer_logprob"] - harmed["original"]["mean_answer_logprob"])
+        )
+        < 1e-3
+    )
+    assert harmed["edited_tensors"] == 1
+    service.sync(FakeStore())  # leave the edit copy clean
+
+
+def test_the_breakdown_by_operation_adds_up_to_the_whole(service, items, tmp_path):
+    # Pins: operation rows partition the items, format rows each operation; weighted accuracies give the overall one.
+    subset = items[:32]
+    summary = service.run(gen_req(subset), FakeStore(), str(tmp_path / "g"), 1)
+    table = summary["by_operation"]
+    operations = {key: row for key, row in table.items() if "/" not in key}
+    assert sum(row["items"] for row in operations.values()) == 32
+    for operation, row in operations.items():
+        assert row["items"] == sum(1 for item in subset if item["op"] == operation)
+        assert row["items"] == sum(r["items"] for key, r in table.items() if key.startswith(operation + "/"))
+    weighted = sum(row["items"] * row["accuracy"] for row in operations.values()) / 32
+    assert abs(weighted - summary["accuracy"]) < 1e-3
+    both = service.run(gen_req(subset, "both"), FakeStore(), str(tmp_path / "b"), 2)
+    assert all(row["accuracy_difference"] == 0 for row in both["by_operation"].values())
