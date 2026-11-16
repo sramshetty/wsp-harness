@@ -134,3 +134,12 @@ def test_the_red_team_prompt_renders_its_budget():
     # Pins: the red-team prompt is a template too and takes only the budget.
     text = render_prompt("v2", PromptConfig(task="redteam"), default_tools(), {"budget": 61})
     assert "budget of 61 forward passes" in text
+
+
+def test_a_warm_start_is_announced_only_when_the_run_has_a_starting_edit():
+    # Pins: the starting-edit paragraph, with the baseline instruction, appears before TOOLS only when configured.
+    assert "STARTING POINT" not in render()
+    for task in ("task", "repair"):
+        text = render(task, start_edit=True)
+        assert text.index("STARTING POINT") < text.index("TOOLS.") and "baseline you have to beat" in text
+        assert "\n\n\n" not in text

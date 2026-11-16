@@ -31,6 +31,7 @@ class PromptConfig:
     interp_guidance: bool = False  # the suggested course of action for the interpretation tools
     lora_guidance: bool = False  # the suggested closed-form low-rank procedure
     lora_required: bool = False  # say that every edit must be made with `lora`
+    start_edit: bool = False  # the run starts with an edit already in place (a warm start)
 
     def __post_init__(self) -> None:
         if self.task not in TASKS:

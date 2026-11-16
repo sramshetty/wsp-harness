@@ -70,6 +70,17 @@ projections of layers 10 and 12) through the same tools, budget, logs, evaluatio
 53.76%, SE 0.63, 180 answers fixed and 107 broken). If it gives much less, look for a fault in the harness before
 judging agent runs. Results are in `control_summary.json` and `run/evaluation.json`.
 
+## Run several runs and compare them
+```
+uv run python scripts/run_batch.py plan.json        # runs what is not there yet, then writes ROOT/summary.md
+uv run python scripts/run_batch.py --summarize ROOT # only rebuilds the table
+```
+A plan is a JSON file naming a root folder and a list of agent or control runs with their options (the format is at
+the top of `src/wsp/harness/batch.py`). The table has one row per run: the held-out gain with its standard error, the
+transfer splits, the best gain the agent itself measured, and the collateral KL. To start an agent from an earlier
+edit instead of from the unedited model, pass `--start-edit RUN_FOLDER` to `run_agent.py` (for example a control run);
+the comparison stays with the unedited model.
+
 ## What to expect
 - The unedited model's exact match on the held-out set (2,671 items) is about 50.8% (it varies by about 0.2 points
   between GPUs).

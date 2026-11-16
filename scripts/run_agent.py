@@ -140,6 +140,11 @@ def main():
         default="~/wsp_data/scope/google--gemma-3-270m-it",
         help="artifact folder built by scripts/fetch_scope.py",
     )
+    parser.add_argument(
+        "--start-edit",
+        help="start from the exported edit of an earlier run (its run folder or final/ folder) instead of from the "
+        "unedited model; needs a templated prompt version",
+    )
     parser.add_argument("--sandbox", choices=["bwrap", "plain"], default="bwrap")
     parser.add_argument("--unsafe-dev", action="store_true", help="allow the unconfined launcher (development only)")
     parser.add_argument("--handoff-after", type=int)
@@ -163,6 +168,8 @@ def main():
     if args.evaluate_only:
         evaluate_finished_run(run_dir, args.eval_dev, args.eval_heldout)
         return
+    if args.start_edit and args.task == "redteam":
+        parser.error("--start-edit is for the task and repair prompts")
     if not args.api_key_file:
         parser.error("an agent run needs --api-key-file (a Claude subscription login must not be used with the SDK)")
     if os.path.exists(run_dir):
@@ -180,6 +187,7 @@ def main():
     from wsp.harness.interp.prompt import add_hooks_description, add_interpretation_tools, add_lora_tools
     from wsp.harness import prompts
     from wsp.harness.setup import build_run, datapkg
+    from wsp.harness.setup.start_edit import preload_edit
     from wsp.harness.tools import default_tools, interpretation_tools, lora_tools
     from wsp.harness.evaluation.evaluator import evaluate_run, standard_splits
     from wsp.harness.service.hf import HFService
@@ -222,6 +230,9 @@ def main():
         artifacts=artifacts,
     )
 
+    start_edit = preload_edit(context, args.start_edit) if args.start_edit else None
+    if start_edit and not prompts.is_templated(args.prompt_version):
+        sys.exit("--start-edit needs a templated prompt version (v2 or later), which tells the agent about it")
     pdir = os.path.join(os.path.dirname(__file__), "..", "prompts", args.prompt_version)
     system = open(os.path.join(pdir, "system.txt")).read().strip()
     prompt_fields = {
@@ -240,6 +251,7 @@ def main():
             interp_guidance=args.interp_guidance == "recipe",
             lora_guidance=args.lora_guidance == "recipe",
             lora_required=args.lora_required,
+            start_edit=start_edit is not None,
         )
         first_prompt = prompts.render_prompt(
             args.prompt_version,
@@ -279,6 +291,7 @@ def main():
         },
         "data_version": "v1",
         "data_manifest": synth_data.manifest("v1")["files"],
+        "start_edit": start_edit,
     }
     json.dump(meta, open(os.path.join(run_dir, "run_meta.json"), "w"), indent=1)
     open(os.path.join(run_dir, "first_prompt.txt"), "w").write(first_prompt)

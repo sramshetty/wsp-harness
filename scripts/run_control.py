@@ -317,6 +317,11 @@ def main():
             measurements["holdout"] = measure("HOLDOUT", "holdout", "one confirmation of the finished edit.")
 
     final = context.finish()
+    finished = {
+        "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "final_edit_tensors": [t["name"] for t in final["tensors"]],
+    }
+    json.dump({**meta, **finished}, open(os.path.join(run_dir, "run_meta.json"), "w"), indent=1)
     summary = {
         **meta,
         "finished": time.strftime("%Y-%m-%d %H:%M:%S"),

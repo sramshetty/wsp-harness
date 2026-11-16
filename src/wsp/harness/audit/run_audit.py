@@ -31,6 +31,7 @@ KINDS = {
     "harness_error",
     "artifacts",
     "lora",
+    "start_edit",
 } | CHARGED_KINDS
 SECRET = re.compile(r"sk-ant-[A-Za-z0-9_\-]{16,}|CLAUDE_CODE_OAUTH_TOKEN\s*[=:]\s*\S{8,}")
 
