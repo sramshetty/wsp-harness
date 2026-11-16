@@ -7,6 +7,8 @@ the fake.
   gets two (as vLLM does with the authors' string prompts), others get one.
 - generate: greedy on the dev items' fixed prefill prompts (`wsp.synth.score.render`), graded by `score.grade`; `both`
   reports the paired difference. Fixed batch layout, so a repeated request gives identical answers.
+- generate with hooks: the same greedy generation with activations added, replaced, scaled or ablated at the positions
+  that predict the generated tokens (or everywhere); with `both`, only the edited copy is hooked.
 - teacher_forced: free texts; token log-probs, top-k, hidden states and MLP activations, with caps on tokens and bytes.
 - score: the dev items' evaluation prompts followed by the correct answer; per-digit log-probs from
   `wsp.synth.score.teacher_forced`, the function the evaluator uses, so the agent's screen and the evaluator's
@@ -380,23 +382,136 @@ class HFService:
                 handles.append(module.register_forward_pre_hook(before, with_kwargs=True))
         return handles
 
+    # ---- hooks (generation)
+    def _plan_generation_hooks(self, request: Json, model: Any) -> list[Json]:
+        """Resolve the points of a generation request's hooks into modules and load their values."""
+        from wsp.harness.service import hooks as hook_module
+
+        specs = []
+        for index, hook in enumerate(request["hooks"]):
+            path, side = hook_module.parse_point(hook["point"], self.profile)
+            try:
+                module = model.get_submodule(path)
+            except AttributeError:
+                raise BadRequest(f"hook {index}: the model has no module {path!r}") from None
+            values = None
+            if hook["action"] in ("add", "replace"):
+                if "values_file" not in hook:
+                    raise BadRequest(f"hook {index}: the values file was not attached")
+                values = np.load(hook["values_file"], allow_pickle=False)
+                if values.dtype.kind not in "fiu" or not np.all(np.isfinite(values)):
+                    raise BadRequest(f"hook {index}: the values must be finite numbers")
+                if values.ndim != 1:
+                    raise BadRequest(f"hook {index}: on a generation pass the values must be one vector [width]")
+            specs.append(
+                {"i": index, "hook": hook, "point": hook["point"], "action": hook["action"], "module": path}
+                | {"side": side, "module_object": module, "values": values}
+            )
+        return specs
+
+    def _install_generation_hooks(self, model: Any, specs: list[Json], positions: str) -> list[Any]:
+        """Register the hooks for a generation: a hook on the model notes, for every forward call, which positions the
+        selector covers (the first call sees the whole left-padded prompt, the later ones one new token per row), and
+        one hook per (module, side) applies the actions there."""
+        torch = self.torch
+        state: dict[str, Any] = {}
+        values_on_device = {
+            spec["i"]: torch.from_numpy(spec["values"].astype(np.float32)).to(self.device)
+            for spec in specs
+            if spec["values"] is not None
+        }
+
+        def note_call(_module: Any, _args: Any, kwargs: Any) -> None:
+            input_ids, mask = kwargs.get("input_ids"), kwargs.get("attention_mask")
+            if input_ids is None or mask is None:
+                raise BadRequest("hooks on generation need input_ids and an attention mask")
+            length = input_ids.shape[1]
+            if length == mask.shape[1]:  # the prompt
+                selected = mask.bool() if positions == "all" else torch.zeros_like(mask, dtype=torch.bool)
+                selected[:, -1] = True  # left-padded: the last prompt token predicts the first generated token
+            elif length == 1:  # one new token per row, the rest is cached
+                selected = torch.ones_like(input_ids, dtype=torch.bool)
+            else:
+                raise BadRequest("hooks on generation need cached decoding (one new token per step)")
+            state["selected"] = selected
+
+        def modify(tensor: Any, group: list[Json]) -> Any:
+            selected = state["selected"]
+            if tensor.dim() != 3 or tuple(tensor.shape[:2]) != tuple(selected.shape):
+                raise BadRequest(
+                    f"the point {group[0]['point']!r} has shape {list(tensor.shape)}, not [batch, tokens, width]"
+                )
+            chosen = tensor[selected].float()
+            width = chosen.shape[-1]
+            for spec in group:
+                hook, action = spec["hook"], spec["action"]
+                if action in ("add", "replace"):
+                    values = values_on_device[spec["i"]]
+                    if values.shape[-1] != width:
+                        raise BadRequest(
+                            f"hook {spec['i']}: the values have width {values.shape[-1]}, the point has {width}"
+                        )
+                    chosen = chosen + values if action == "add" else values.expand(chosen.shape).clone()
+                else:  # scale or ablate
+                    factor = hook.get("factor", 0.0) if action == "scale" else 0.0
+                    start, stop = hook.get("dims", [0, width])
+                    if stop > width:
+                        raise BadRequest(f"hook {spec['i']}: dims go past the width of the point ({width})")
+                    chosen = chosen.clone()
+                    chosen[:, start:stop] = chosen[:, start:stop] * factor
+            patched = tensor.clone()
+            patched[selected] = chosen.to(tensor.dtype)
+            return patched
+
+        handles = [model.register_forward_pre_hook(note_call, with_kwargs=True)]
+        groups: dict[tuple[str, str], list[Json]] = {}
+        for spec in specs:
+            groups.setdefault((spec["module"], spec["side"]), []).append(spec)
+        for (_, side), group in groups.items():
+            module = group[0]["module_object"]
+            if side == "output":
+
+                def after(_module: Any, _inputs: Any, output: Any, group: list[Json] = group) -> Any:
+                    if isinstance(output, tuple):
+                        return (modify(output[0], group), *output[1:])
+                    return modify(output, group)
+
+                handles.append(module.register_forward_hook(after))
+            else:
+
+                def before(_module: Any, args: Any, kwargs: Any, group: list[Json] = group) -> Any:
+                    if not args:
+                        raise BadRequest("this module takes its input by keyword: hook its output instead")
+                    return (modify(args[0], group), *args[1:]), kwargs
+
+                handles.append(module.register_forward_pre_hook(before, with_kwargs=True))
+        return handles
+
     # ---- generation (greedy, fixed prompts)
-    def _generate_one(self, which: str, items: list[Item], max_tokens: int) -> list[Json]:
+    def _generate_one(
+        self, which: str, items: list[Item], max_tokens: int, hooks: tuple[list[Json], str] | None = None
+    ) -> list[Json]:
+        """Greedy answers of one model to the items' evaluation prompts; `hooks` = (planned hooks, positions)."""
         from dataclasses import replace
         from wsp import generate as wsp_generate
         from wsp.synth import score as synth_score
 
         prompts = [synth_score.render(self.tok, item, self.mode) for item in items]
-        recs, _ = wsp_generate.generate_hf(
-            self._model(which),
-            self.tok,
-            prompts,
-            1,
-            replace(wsp_generate.GEMMA3, temperature=0.0, max_tokens=max_tokens),
-            batch_size=self.bs,
-            add_special_tokens=True,
-            log=lambda *_: None,
-        )
+        handles = self._install_generation_hooks(self._model(which), *hooks) if hooks else []
+        try:
+            recs, _ = wsp_generate.generate_hf(
+                self._model(which),
+                self.tok,
+                prompts,
+                1,
+                replace(wsp_generate.GEMMA3, temperature=0.0, max_tokens=max_tokens),
+                batch_size=self.bs,
+                add_special_tokens=True,
+                log=lambda *_: None,
+            )
+        finally:
+            for handle in handles:
+                handle.remove()
         rows = []
         for record in recs:
             item = items[record["prompt_idx"]]
@@ -468,8 +583,21 @@ class HFService:
         if request["model"] in ("edited", "both"):
             self.sync(store)
         summaries = {}
-        for which in ["original", "edited"] if request["model"] == "both" else [request["model"]]:
-            rows = self._generate_one(which, items, request["max_tokens"])
+        models = ["original", "edited"] if request["model"] == "both" else [request["model"]]
+        hooked = models[-1] if request.get("hooks") else None  # with "both", only the edited copy is hooked
+        plan = self._plan_generation_hooks(request, self._model(hooked)) if hooked else None
+        hook_note = (
+            {
+                "hooks": [{key: spec[key] for key in ("i", "point", "action", "module", "side")} for spec in plan],
+                "hooked_model": hooked,
+                "positions": request["positions"],
+            }
+            if plan
+            else {}
+        )
+        for which in models:
+            hooks = (plan, request["positions"]) if plan and which == hooked else None
+            rows = self._generate_one(which, items, request["max_tokens"], hooks)
             summaries[which] = rows
             with open(os.path.join(out_dir, f"gen_{which}.jsonl"), "w") as file:
                 for row in rows:
@@ -480,6 +608,7 @@ class HFService:
                 "ok": True,
                 "type": "generate",
                 "model": request["model"],
+                **hook_note,
                 **self._summ(rows),
                 "by_operation": self._by_operation(items, {"accuracy": [row["correct"] for row in rows]}),
             }
@@ -492,6 +621,7 @@ class HFService:
             "ok": True,
             "type": "generate",
             "model": "both",
+            **hook_note,
             "original": self._summ(summaries["original"]),
             "edited": self._summ(summaries["edited"]),
             "by_operation": self._by_operation(

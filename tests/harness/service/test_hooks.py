@@ -150,3 +150,42 @@ def test_the_description_lists_this_models_points():
             {"model_type": "llama", "num_hidden_layers": 2, "hidden_size": 8, "intermediate_size": 8}
         )
     )
+
+
+# ---- hooks on generation requests
+
+GENERATE = {"type": "generate", "model": "original", "problems": ["d1"], "n": 1}
+
+
+def test_a_generation_request_takes_hooks_only_when_enabled_and_defaults_to_the_generated_positions():
+    # Pins: hooks on generate are an unknown field without the option; with it, positions default to "generated".
+    hooks = [{"point": "L3.attn_post", "action": "ablate"}]
+    with pytest.raises(BadRequest, match="unknown field"):
+        validate_request({**GENERATE, "hooks": hooks}, {"d1"})
+    validated = validate_request({**GENERATE, "hooks": hooks}, {"d1"}, CAPS_WITH_HOOKS)
+    assert validated["hooks"] == hooks and validated["positions"] == "generated"
+    assert (
+        validate_request({**GENERATE, "hooks": hooks, "positions": "all"}, {"d1"}, CAPS_WITH_HOOKS)["positions"]
+        == "all"
+    )
+    assert "hooks" not in validate_request(GENERATE, {"d1"}, CAPS_WITH_HOOKS)
+
+
+@pytest.mark.parametrize(
+    "fields,pattern",
+    [
+        ({"hooks": [{"point": "L3.attn_in", "action": "capture"}]}, "capture is not available"),
+        ({"hooks": [{"point": "L3.attn_in", "action": "ablate"}], "positions": [-1]}, '"generated"'),
+        (
+            {"hooks": [{"point": "L3.attn_in", "action": "ablate"}], "positions": {"from_end_of": "= ", "count": 2}},
+            "all",
+        ),
+        ({"hooks": []}, "1 to 16"),
+        ({"positions": "all"}, "1 to 16"),
+        ({"hooks": [{"point": "L3.attn_in", "action": "add"}]}, "values"),
+    ],
+)
+def test_generation_hooks_that_cannot_work_are_refused_free(fields, pattern):
+    # Pins: no capture, no per-text positions, and the same per-hook rules as on teacher-forced requests.
+    with pytest.raises(BadRequest, match=pattern):
+        validate_request({**GENERATE, **fields}, {"d1"}, CAPS_WITH_HOOKS)

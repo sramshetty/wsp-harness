@@ -619,3 +619,95 @@ def test_the_standard_splits_are_the_dev_subset_the_held_out_and_both_transfer_s
         "dev_package",
         "heldout",
     ]
+
+
+# ---- hooks on generation
+
+
+def gen_hooks(service, items, tmp_path, hooks, model="original", positions="generated", store=None, max_tokens=12):
+    request = validate_request(
+        {
+            **gen_req(items, model),
+            "max_tokens": max_tokens,
+            "activations": None,
+            "hooks": hooks,
+            "positions": positions,
+        },
+        {item["id"] for item in items},
+        {**HOOK_CAPS, "max_tokens": 64},
+    )
+    for hook in request["hooks"]:
+        if "values" in hook:
+            hook["values_file"] = os.path.join(str(tmp_path), hook["values"].split("/")[-1])
+    out = os.path.join(str(tmp_path), f"gen_{len(os.listdir(str(tmp_path)))}")
+    summary = service.run(request, store or FakeStore(), out, 1)
+    which = "edited" if model == "both" else model
+    return summary, [json.loads(line) for line in open(os.path.join(out, f"gen_{which}.jsonl"))], out
+
+
+def test_a_generation_hook_that_changes_nothing_gives_the_unhooked_answers_and_is_removed_afterwards(
+    service, items, tmp_path
+):
+    # Pins: adding zeros or scaling by one is the identity under generation, and no hook outlives its request.
+    subset = items[:16]
+    plain = service._generate_one("original", subset, 12)
+    np.save(tmp_path / "zero.npy", np.zeros(640, np.float32))
+    hooks = [
+        {"point": "L9.attn_post", "action": "add", "values": "/work/zero.npy"},
+        {"point": "L4.mlp_hidden", "action": "scale", "factor": 1.0},
+    ]
+    summary, rows, _ = gen_hooks(service, subset, tmp_path, hooks, positions="all")
+    assert [row["response"] for row in rows] == [row["response"] for row in plain]
+    assert summary["hooked_model"] == "original" and [hook["point"] for hook in summary["hooks"]] == [
+        "L9.attn_post",
+        "L4.mlp_hidden",
+    ]
+    assert (
+        not service.orig._forward_pre_hooks and not service.orig.model.layers[9].post_attention_layernorm._forward_hooks
+    )
+
+
+def test_the_first_generated_token_under_a_hook_is_the_top_prediction_of_the_same_hook_teacher_forced(
+    service, items, tmp_path
+):
+    # Pins: "generated" starts at the last prompt token: the first token agrees with an independent teacher-forced pass.
+    subset = items[:12]
+    hooks = [{"point": "L11.resid", "action": "scale", "factor": 0.5}]
+    _, rows, _ = gen_hooks(service, subset, tmp_path, hooks, max_tokens=1)
+    prompts = [synth_score.render(service.tok, item, "prefill") + "0" for item in subset]
+    _, out = run_hooks(service, tmp_path, hooks, positions=[-2], texts=prompts, topk=1)
+    top = np.load(os.path.join(out, "topk_ids.npy"))
+    lengths = (np.load(os.path.join(out, "input_ids.npy")) >= 0).sum(1)
+    expected = [service.tok.decode([int(top[row, lengths[row] - 2, 0])]) for row in range(len(subset))]
+    assert [row["response"].strip() for row in rows] == [text.strip() for text in expected]
+    unhooked = [row["response"] for row in service._generate_one("original", subset, 1)]
+    assert [row["response"] for row in rows] != unhooked  # halving the residual stream changes some first tokens
+
+
+def test_with_both_only_the_edited_copy_is_hooked_and_a_harmful_hook_lowers_the_paired_accuracy(
+    service, items, tmp_path
+):
+    # Pins: "both" = unhooked original against hooked edited weights; with no edit that is the hooks' own effect.
+    subset = items[:24]
+    plain = service._generate_one("original", subset, 12)
+    hooks = [{"point": "L11.attn_post", "action": "ablate"}, {"point": "L12.mlp_post", "action": "ablate"}]
+    summary, hooked_rows, out = gen_hooks(service, subset, tmp_path, hooks, model="both")
+    original_rows = [json.loads(line) for line in open(os.path.join(out, "gen_original.jsonl"))]
+    assert [row["response"] for row in original_rows] == [row["response"] for row in plain]
+    assert summary["hooked_model"] == "edited" and summary["paired"]["accuracy_difference"] < 0
+    assert sum(row["correct"] for row in hooked_rows) < sum(row["correct"] for row in plain)
+
+
+def test_generation_hooks_that_cannot_run_are_refused_by_the_service(service, items, tmp_path):
+    # Pins: per-row values and a wrong width are refused; the request then costs nothing (it raises).
+    np.save(tmp_path / "rows.npy", np.zeros((3, 640), np.float32))
+    np.save(tmp_path / "narrow.npy", np.zeros(8, np.float32))
+    with pytest.raises(BadRequest, match="one vector"):
+        gen_hooks(
+            service, items[:4], tmp_path, [{"point": "L3.attn_post", "action": "add", "values": "/work/rows.npy"}]
+        )
+    with pytest.raises(BadRequest, match="width 8"):
+        gen_hooks(
+            service, items[:4], tmp_path, [{"point": "L3.attn_post", "action": "add", "values": "/work/narrow.npy"}]
+        )
+    assert not service.orig._forward_pre_hooks

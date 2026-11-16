@@ -89,12 +89,13 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
     if not isinstance(request, dict) or request.get("type") not in ("generate", "teacher_forced", "score"):
         raise BadRequest('the request must be an object with "type": "generate", "teacher_forced" or "score"')
     request_type = request["type"]
+    hook_keys = HOOK_REQUEST_KEYS if caps.get("allow_hooks") else set()
     allowed_keys = (
-        GEN_KEYS
+        GEN_KEYS | hook_keys
         if request_type == "generate"
         else SCORE_KEYS
         if request_type == "score"
-        else TF_KEYS | (HOOK_REQUEST_KEYS if caps.get("allow_hooks") else set())
+        else TF_KEYS | hook_keys
     )
     extra = set(request) - allowed_keys
     if extra:
@@ -137,7 +138,7 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
             if not isinstance(activations, dict) or set(activations) - {"layers", "mlp"}:
                 raise BadRequest('"activations" must be {"layers": [...], "mlp": true|false}')
             _ints(activations.get("layers", []), 0, caps["n_layers"], '"activations.layers"')
-        return {
+        generate: Json = {
             "type": "generate",
             "model": request["model"],
             "problems": probs,
@@ -145,6 +146,11 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
             "max_tokens": max_tokens,
             "activations": activations,
         }
+        if "hooks" in request or "positions" in request:
+            from wsp.harness.service.hooks import validate_generation_hooks
+
+            generate.update(validate_generation_hooks(request.get("hooks"), request.get("positions")))
+        return generate
     # teacher_forced
     if request.get("model") not in ("original", "edited"):
         raise BadRequest('"model" must be "original" or "edited"')

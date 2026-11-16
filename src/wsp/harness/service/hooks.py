@@ -4,7 +4,12 @@ A hook names a point (`L12.attn_in`, an alias of the model profile with its laye
 optional `:input` or `:output`) and an action: `capture` the activations, `add` or `replace` them with values from a
 file, `scale` them (optionally on a slice of the last dimension) or `ablate` them (scale by zero). A position holds the
 activation at a token, which predicts the next token. The pure parts (validation, positions, parsing a point) live here;
-the torch hooks themselves are installed by the service."""
+the torch hooks themselves are installed by the service.
+
+A generation request can carry hooks too, so an intervention is judged by the answers the model then writes (whether
+they are right, and whether they stop), not only by teacher-forced log-probs. There the positions are not known in
+advance, so the selector is "generated" (every position that predicts a generated token) or "all", values are one
+vector for every position, and nothing can be captured."""
 
 from __future__ import annotations
 
@@ -39,6 +44,30 @@ def validate_hooks(hooks: Any, positions: Any) -> Json:
         "hooks": [_validate_hook(hook, index) for index, hook in enumerate(hooks)],
         "positions": _positions(positions),
     }
+
+
+GENERATION_POSITIONS = ("generated", "all")
+
+
+def validate_generation_hooks(hooks: Any, positions: Any) -> Json:
+    """The normalized `{"hooks": [...], "positions": ...}` of a generation request, or raise BadRequest.
+
+    Args:
+        hooks: the agent's hook list (no capture).
+        positions: "generated" (default) or "all".
+    """
+    if not isinstance(hooks, list) or not 1 <= len(hooks) <= MAX_HOOKS:
+        raise BadRequest(f'"hooks" must be a list of 1 to {MAX_HOOKS} hooks')
+    positions = "generated" if positions is None else positions
+    if positions not in GENERATION_POSITIONS:
+        raise BadRequest(
+            '"positions" of a generation request must be "generated" (the positions that predict the generated tokens) '
+            'or "all"'
+        )
+    normalized = [_validate_hook(hook, index) for index, hook in enumerate(hooks)]
+    if any(hook["action"] == "capture" for hook in normalized):
+        raise BadRequest("capture is not available on generation passes: capture on a teacher_forced pass")
+    return {"hooks": normalized, "positions": positions}
 
 
 def _validate_hook(hook: Any, index: int) -> Json:
@@ -176,5 +205,10 @@ def describe(profile: ModelProfile) -> str:
         "replace (values: a /work .npy file of shape [width] or [rows, width], in the order of rows.npy), scale "
         "(factor, optional dims [start, stop] of the last dimension) or ablate (scale by 0; optional dims). Hooks on "
         "the same point apply in list order, and the log-probs and top-k the request returns come from the patched "
-        "run."
+        'run. A generate request also takes "hooks" (add, replace, scale or ablate; no capture), so you can see what '
+        "an intervention does to the answers the model writes before you look for weights that implement it: "
+        '"positions" is then "generated" (default: every position that predicts a generated token, starting with the '
+        'last prompt token) or "all", and values must be a single vector [width]. The hooks act on the model the '
+        'request names; with "both" they act on the edited weights only, so the paired difference is hooked edited '
+        "minus unhooked original (with no edit saved, that is the effect of the hooks alone)."
     )
