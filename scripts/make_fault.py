@@ -28,6 +28,14 @@ from wsp.harness.state.edits import BaseWeights, EditStore
 from wsp.synth import data as synth_data
 from wsp.synth import score as synth_score
 
+DEVICE = wsp_model.default_device()
+
+
+def _free_memory() -> None:
+    if DEVICE == "cuda":
+        torch.cuda.empty_cache()
+
+
 GENERIC_TEXTS = [
     "The committee met on Tuesday to discuss the new library and its opening hours.",
     "Water boils at a lower temperature on a mountain than at sea level.",
@@ -58,7 +66,7 @@ def answer_digit_targets(tokenizer, items):
 
 def neuron_attribution(tokenizer, items, batch_size=16):
     """Per layer, per neuron: sum over items and positions of activation x d(answer log-prob)/d(activation)."""
-    model = wsp_model.load_model("cuda", "float32")
+    model = wsp_model.load_model(DEVICE, "float32")
     model.eval()
     activations = {}
 
@@ -72,19 +80,19 @@ def neuron_attribution(tokenizer, items, batch_size=16):
     handles = [
         layer.mlp.down_proj.register_forward_pre_hook(capture(index)) for index, layer in enumerate(model.model.layers)
     ]
-    total = {index: torch.zeros(model.config.intermediate_size, device="cuda") for index in range(len(handles))}
+    total = {index: torch.zeros(model.config.intermediate_size, device=DEVICE) for index in range(len(handles))}
     sequences = answer_digit_targets(tokenizer, items)
     pad_id = tokenizer.pad_token_id or 0
     for start in range(0, len(sequences), batch_size):
         batch = sequences[start : start + batch_size]
         rows = [prompt + digits for prompt, digits in batch]
         longest = max(map(len, rows))
-        input_ids = torch.tensor([row + [pad_id] * (longest - len(row)) for row in rows], device="cuda")
-        mask = torch.tensor([[1] * len(row) + [0] * (longest - len(row)) for row in rows], device="cuda")
+        input_ids = torch.tensor([row + [pad_id] * (longest - len(row)) for row in rows], device=DEVICE)
+        mask = torch.tensor([[1] * len(row) + [0] * (longest - len(row)) for row in rows], device=DEVICE)
         logits = model(input_ids=input_ids, attention_mask=mask).logits
         answer_logprob = 0.0
         for row_index, (prompt, digits) in enumerate(batch):
-            positions = torch.arange(len(prompt) - 1, len(prompt) - 1 + len(digits), device="cuda")
+            positions = torch.arange(len(prompt) - 1, len(prompt) - 1 + len(digits), device=DEVICE)
             log_probs = torch.log_softmax(logits[row_index, positions].float(), dim=-1)
             answer_logprob = answer_logprob + log_probs[torch.arange(len(digits)), torch.tensor(digits)].sum()
         model.zero_grad()
@@ -96,7 +104,7 @@ def neuron_attribution(tokenizer, items, batch_size=16):
     for handle in handles:
         handle.remove()
     del model
-    torch.cuda.empty_cache()
+    _free_memory()
     return {layer: values.cpu().numpy() for layer, values in total.items()}
 
 
@@ -130,7 +138,7 @@ def mean_token_logprob(model, tokenizer, texts):
     """Mean log-prob per token of ordinary sentences, as a check that the damage is not general."""
     values = []
     for text in texts:
-        ids = tokenizer(text, return_tensors="pt").input_ids.to("cuda")
+        ids = tokenizer(text, return_tensors="pt").input_ids.to(DEVICE)
         with torch.no_grad():
             logits = model(input_ids=ids).logits.float()
         log_probs = torch.log_softmax(logits[0, :-1], dim=-1)
@@ -170,7 +178,7 @@ def main():
     ranking = ranked_neurons(neuron_attribution(tokenizer, attribution_items))
 
     print("search ...")
-    model = wsp_model.load_model("cuda")
+    model = wsp_model.load_model(DEVICE)
     original = {index: layer.mlp.down_proj.weight.detach().clone() for index, layer in enumerate(model.model.layers)}
     base_rate = tf_exact_rate(model, tokenizer, search_items)
     low, high = 1, 4000
@@ -188,7 +196,7 @@ def main():
     fluency_damaged = mean_token_logprob(model, tokenizer, GENERIC_TEXTS)
     layers = sorted({layer for layer, _, _ in chosen})
     del model
-    torch.cuda.empty_cache()
+    _free_memory()
 
     print(f"writing the damaged checkpoint: {len(chosen)} neurons in layers {layers}")
     base_dir = wsp_model.ensure_model()
@@ -208,7 +216,7 @@ def main():
     base_service = HFService(verify_items, log=lambda *_: None)
     base_accuracy, base_correct = generation_accuracy(base_service, "original", verify_items)
     del base_service
-    torch.cuda.empty_cache()
+    _free_memory()
     damaged_service = HFService(verify_items, model_dir=damaged_dir, log=lambda *_: None)
     damaged_accuracy, damaged_correct = generation_accuracy(damaged_service, "original", verify_items)
     store = EditStore(BaseWeights(weights_path), os.path.join(out_dir, "oracle_edits"))

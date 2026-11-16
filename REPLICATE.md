@@ -7,6 +7,12 @@
 - Python 3.11 and [`uv`](https://docs.astral.sh/uv/).
 - A Hugging Face account that has accepted the Gemma license, and an Anthropic API key with a spend cap.
 
+## Developing on macOS
+Real runs need Linux (the `bwrap` sandbox, and CUDA for the reported numbers). For development on Apple Silicon the
+device is chosen automatically (`WSP_DEVICE` overrides it; mps or cpu here) and the harness runs with
+`--sandbox plain`, which does NOT isolate the agent's code: use it for smoke tests, not for real agent runs.
+Numbers from mps or cpu will not match the CUDA ones exactly.
+
 ## Install
 ```
 uv sync                  # default groups: dev and the Claude Agent SDK

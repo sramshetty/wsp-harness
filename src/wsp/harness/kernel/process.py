@@ -14,6 +14,8 @@ import subprocess
 import time
 from dataclasses import dataclass
 
+import psutil
+
 from wsp.harness.kernel.scan import scan_code
 
 from typing import TYPE_CHECKING
@@ -25,30 +27,20 @@ if TYPE_CHECKING:
 
 
 def _descendants(process_id: int) -> list[int]:
-    kids: dict[int, list[int]] = {}
-    for entry in os.listdir("/proc"):
-        if entry.isdigit():
-            try:
-                stat = open(f"/proc/{entry}/stat").read()
-                kids.setdefault(int(stat[stat.rindex(")") + 2 :].split()[1]), []).append(int(entry))
-            except OSError:
-                pass
-    found, todo = [], [process_id]
-    while todo:
-        current = todo.pop()
-        found.append(current)
-        todo += kids.get(current, [])
-    return found
+    """`process_id` and all its descendants (psutil: the same code on Linux and macOS)."""
+    try:
+        return [process_id] + [child.pid for child in psutil.Process(process_id).children(recursive=True)]
+    except psutil.Error:  # the process is already gone
+        return [process_id]
 
 
 def _rss_mb(process_id: int) -> int:
+    """Resident memory of the process tree, in MB."""
     total = 0
     for pid in _descendants(process_id):
         try:
-            for line in open(f"/proc/{pid}/status"):
-                if line.startswith("VmRSS:"):
-                    total += int(line.split()[1]) // 1024
-        except OSError:
+            total += psutil.Process(pid).memory_info().rss // (1 << 20)
+        except psutil.Error:
             pass
     return total
 

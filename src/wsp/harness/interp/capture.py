@@ -28,7 +28,7 @@ def capture_activations(
     token_ids: list[list[int]],
     layers: Iterable[int],
     sites: Iterable[str],
-    device: str = "cuda",
+    device: str | None = None,
     profile: ModelProfile | None = None,
 ) -> dict[tuple[str, int], list[Any]]:
     """Run `model` over each token sequence (one at a time); return {(site, layer): [tensor [T, d_model] per sequence]}.
@@ -38,7 +38,7 @@ def capture_activations(
         token_ids: the token ids of each text, beginning with the beginning-of-sequence tokens.
         layers: decoder layers to read.
         sites: any of SITES.
-        device: where the model lives.
+        device: where the model lives (default: the model's own device).
         profile: where the sites are in this model (default: Gemma 3 270M).
 
     Returns:
@@ -46,6 +46,7 @@ def capture_activations(
     """
     import torch
 
+    device = device or str(model.device)
     profile = profile or ModelProfile.gemma3_270m()
     wanted = [(site, layer) for layer in layers for site in sites]
     captured: dict[tuple[str, int], list[Any]] = {key: [] for key in wanted}

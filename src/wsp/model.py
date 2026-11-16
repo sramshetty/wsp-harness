@@ -23,10 +23,26 @@ def load_tokenizer() -> Any:
     return AutoTokenizer.from_pretrained(ensure_model())
 
 
-def load_model(device: str = "cuda", dtype: str = "bfloat16", model_dir: str | None = None) -> Any:
-    """The pinned model (or the checkpoint in `model_dir`) on `device`, in eval mode."""
+def default_device() -> str:
+    """The best device here: `WSP_DEVICE` if set, else cuda, then mps (Apple Silicon), then cpu."""
+    import os
+
+    import torch
+
+    if os.environ.get("WSP_DEVICE"):
+        return os.environ["WSP_DEVICE"]
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def load_model(device: str | None = None, dtype: str = "bfloat16", model_dir: str | None = None) -> Any:
+    """The pinned model (or the checkpoint in `model_dir`) on `device` (default: `default_device()`), in eval mode."""
     import torch
     from transformers import AutoModelForCausalLM
 
+    device = device or default_device()
     model = AutoModelForCausalLM.from_pretrained(model_dir or ensure_model(), dtype=getattr(torch, dtype))
     return model.to(device).eval()  # type: ignore[arg-type]  # `device` is a string, which torch accepts

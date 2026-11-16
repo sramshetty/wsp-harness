@@ -40,7 +40,7 @@ class HFService:
         self,
         items: list[Item],
         *,
-        device: str = "cuda",
+        device: str | None = None,
         batch_size: int = 32,
         tf_batch_tokens: int = 4096,
         mode: str = "prefill",
@@ -50,6 +50,7 @@ class HFService:
         import torch
         from wsp import model as wsp_model
 
+        device = device or wsp_model.default_device()
         self.torch, self.M, self.mode, self.device = torch, wsp_model, mode, device
         self.bs, self.tf_batch_tokens = batch_size, tf_batch_tokens
         model_dir = model_dir or wsp_model.ensure_model()

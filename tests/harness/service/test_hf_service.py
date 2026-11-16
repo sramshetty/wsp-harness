@@ -1,5 +1,5 @@
-"""GPU tests for the real forward-pass service and the evaluator (skipped without CUDA or the cached model). They are
-checked against INDEPENDENT computations."""
+"""Tests for the real forward-pass service and the evaluator on the real model (skipped without a GPU, CUDA or Apple
+MPS, or without the cached model). They are checked against INDEPENDENT computations."""
 
 import json
 import os
@@ -8,11 +8,12 @@ import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
-if not torch.cuda.is_available():
-    pytest.skip("no CUDA", allow_module_level=True)
-try:
-    from wsp import model as wsp_model
+from wsp import model as wsp_model  # noqa: E402
 
+DEVICE = wsp_model.default_device()
+if DEVICE == "cpu":
+    pytest.skip("no GPU (CUDA or MPS)", allow_module_level=True)
+try:
     BASE_PATH = os.path.join(wsp_model.ensure_model(), "model.safetensors")
 except Exception as e:  # noqa: BLE001
     pytest.skip(f"model not available: {e}", allow_module_level=True)
@@ -56,7 +57,7 @@ def run_teacher_forced(service, texts, which="original", store=None, out_dir=Non
 
 def reference_logprobs(service, text):
     """An independent computation: one plain forward pass of the original model."""
-    token_ids = torch.tensor([service.tok(text, add_special_tokens=True)["input_ids"]], device="cuda")
+    token_ids = torch.tensor([service.tok(text, add_special_tokens=True)["input_ids"]], device=DEVICE)
     with torch.inference_mode():
         logprobs = torch.log_softmax(service.orig(input_ids=token_ids).logits[0, :-1].float(), -1)
     return logprobs.gather(1, token_ids[0, 1:, None])[:, 0].cpu().numpy()
@@ -442,7 +443,7 @@ def test_add_zero_is_the_identity_and_scale_zero_equals_an_independent_ablation(
 
         handle = service.orig.model.layers[9].post_attention_layernorm.register_forward_hook(hook)
         try:
-            token_ids = torch.tensor([ids], device="cuda")
+            token_ids = torch.tensor([ids], device=DEVICE)
             with torch.inference_mode():
                 logprobs = torch.log_softmax(service.orig(input_ids=token_ids).logits[0, :-1].float(), -1)
         finally:
