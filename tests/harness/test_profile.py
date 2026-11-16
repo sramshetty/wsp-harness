@@ -88,13 +88,14 @@ def test_a_checkpoint_folder_without_a_config_falls_back_to_gemma_3_270m(tmp_pat
 
 def test_the_real_gemma_3_270m_config_matches_the_built_in_profile():
     # Pins: the built-in profile equals what the cached model's config gives (skipped without the model).
-    import glob
-    import os
+    from huggingface_hub import try_to_load_from_cache
 
-    paths = glob.glob(os.path.expanduser("~/hf/hub/models--google--gemma-3-270m-it/snapshots/*/config.json"))
-    if not paths:
+    from wsp import model as wsp_model
+
+    path = try_to_load_from_cache(wsp_model.MODEL_ID, "config.json", revision=wsp_model.REVISION)
+    if not isinstance(path, str):
         pytest.skip("the Gemma 3 270M config is not cached")
-    from_config = ModelProfile.from_config(json.load(open(paths[0])))
+    from_config = ModelProfile.from_config(json.load(open(path)))
     built_in = ModelProfile.gemma3_270m()
     assert (from_config.n_layers, from_config.d_model, from_config.d_mlp, from_config.full_attention_layers) == (
         built_in.n_layers,
