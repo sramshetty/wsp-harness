@@ -6,7 +6,8 @@ audit it.
 
 The run folder must not exist. The unconfined launcher needs --unsafe-dev (development only). The credential is read
 from
---token-file or --api-key-file (mode 600), put only in the SDK subprocess's environment and never logged."""
+--api-key-file (mode 600), put only in the SDK subprocess's environment and never logged. A Claude subscription login is
+not used: Anthropic's terms require an API key for the Agent SDK."""
 
 import argparse
 import asyncio
@@ -83,12 +84,11 @@ def main():
     parser.add_argument(
         "--n-problems", type=int, default=0, help="dev problems the agent gets (0 = the whole dev split)"
     )
-    parser.add_argument("--token-file", help="subscription token file (mode 600, outside the repo)")
     parser.add_argument(
         "--api-key-file",
         nargs="?",
         const=DEFAULT_KEY_FILE,
-        help=f"API key file (mode 600, outside the repo); use instead of --token-file; bare flag = {DEFAULT_KEY_FILE}, "
+        help=f"API key file (mode 600, outside the repo); required for an agent run; bare flag = {DEFAULT_KEY_FILE}, "
         "so a command line never has to contain the path",
     )
     parser.add_argument(
@@ -158,13 +158,14 @@ def main():
         parser.error("--hooks-guidance needs --hooks")
     if (args.lora_required or args.lora_guidance != "none") and not args.lora:
         parser.error("--lora-required and --lora-guidance need --lora")
-    for field in ("token_file", "api_key_file"):
-        if getattr(args, field):
-            setattr(args, field, os.path.expanduser(getattr(args, field)))
+    if args.api_key_file:
+        args.api_key_file = os.path.expanduser(args.api_key_file)
     run_dir = os.path.abspath(os.path.expanduser(args.run_dir))
     if args.evaluate_only:
         evaluate_finished_run(run_dir, args.eval_dev, args.eval_heldout)
         return
+    if not args.api_key_file:
+        parser.error("an agent run needs --api-key-file (a Claude subscription login must not be used with the SDK)")
     if os.path.exists(run_dir):
         sys.exit(f"{run_dir} exists: a run folder is never reused")
     if args.sandbox == "plain" and not args.unsafe_dev:
@@ -283,9 +284,7 @@ def main():
     json.dump(meta, open(os.path.join(run_dir, "run_meta.json"), "w"), indent=1)
     open(os.path.join(run_dir, "first_prompt.txt"), "w").write(first_prompt)
 
-    scrub_environment(
-        args.token_file, api_key_file=args.api_key_file
-    )  # AFTER everything that needs the full environment (GPU, HF cache) is loaded
+    scrub_environment(args.api_key_file)  # AFTER everything that needs the full environment (GPU, HF cache) is loaded
     os.makedirs(os.path.join(run_dir, "agent_cwd"))
     driver = ClaudeAgentSdkDriver(
         context,
@@ -325,7 +324,7 @@ def main():
         print(json.dumps({k: result["splits"][k]["exact"] for k in result["splits"]}, indent=1))
     audit = audit_run(
         os.path.join(run_dir, "run"),
-        secrets=[open(field).read().strip() for field in (args.token_file, args.api_key_file) if field],
+        secrets=[open(args.api_key_file).read().strip()],
     )
     print(json.dumps(audit, indent=1))
     sys.exit(0 if audit["ok"] else 1)

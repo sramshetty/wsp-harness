@@ -46,11 +46,12 @@ def run(coro):
     return asyncio.run(coro)
 
 
-# ---- environment and token
-def test_scrub_environment_keeps_only_the_allowlist_and_sets_the_token(monkeypatch, tmp_path):
-    # Pins: inherited variables are removed; the subscription token comes only from a mode-600 file.
+# ---- environment and credential
+def test_scrub_environment_keeps_only_the_allowlist_and_sets_no_credential_by_itself(monkeypatch):
+    # Pins: inherited variables, keys and subscription tokens are removed; with no key file no credential is set.
     for name, value in {
         "ANTHROPIC_API_KEY": "sk-x",
+        "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-inherited",
         "CLAUDE_CODE_SESSION_ID": "abc",
         "AWS_SECRET_ACCESS_KEY": "s",
         "SOMETHING": "1",
@@ -58,19 +59,18 @@ def test_scrub_environment_keeps_only_the_allowlist_and_sets_the_token(monkeypat
         "HOME": "/home/u",
     }.items():
         monkeypatch.setenv(name, value)
-    token_path = tmp_path / "tok"
-    token_path.write_text("sk-ant-oat01-fake-token-value\n")
-    os.chmod(token_path, 0o600)
-    kept = sdk_driver.scrub_environment(str(token_path))
-    assert (
-        "ANTHROPIC_API_KEY" not in os.environ
-        and "AWS_SECRET_ACCESS_KEY" not in os.environ
-        and "CLAUDE_CODE_SESSION_ID" not in os.environ
-        and "SOMETHING" not in os.environ
-    )
-    assert os.environ["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat01-fake-token-value" and os.environ["PATH"] == "/usr/bin"
-    assert "CLAUDE_CODE_OAUTH_TOKEN" in kept and "sk-ant" not in " ".join(kept)  # names only, never values
+    kept = sdk_driver.scrub_environment()
+    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDE_CODE_SESSION_ID"):
+        assert name not in os.environ and name not in kept
+    assert "SOMETHING" not in os.environ and os.environ["PATH"] == "/usr/bin"
     assert os.environ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
+
+
+def test_a_subscription_token_is_removed_even_if_the_allowlist_is_widened(monkeypatch):
+    # Pins: the SDK never gets a subscription token (not allowed by the terms), even if it is added to the keep list.
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-inherited")
+    sdk_driver.scrub_environment(keep=sdk_driver.KEEP_ENV + ("CLAUDE_CODE_OAUTH_TOKEN",))
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in os.environ
 
 
 def test_an_api_key_is_removed_even_if_the_allowlist_is_widened(monkeypatch):
@@ -78,15 +78,6 @@ def test_an_api_key_is_removed_even_if_the_allowlist_is_widened(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-x")
     sdk_driver.scrub_environment(keep=sdk_driver.KEEP_ENV + ("ANTHROPIC_API_KEY",))
     assert "ANTHROPIC_API_KEY" not in os.environ
-
-
-def test_a_token_file_readable_by_others_is_refused(tmp_path):
-    # Pins: a world- or group-readable token file is an error, not a warning.
-    token_path = tmp_path / "tok"
-    token_path.write_text("x")
-    os.chmod(token_path, 0o644)
-    with pytest.raises(PermissionError, match="chmod 600"):
-        sdk_driver.scrub_environment(str(token_path))
 
 
 def test_an_api_key_file_sets_only_the_api_key(monkeypatch, tmp_path):
@@ -113,16 +104,6 @@ def test_an_api_key_file_readable_by_others_is_refused(tmp_path):
     os.chmod(key_path, 0o640)
     with pytest.raises(PermissionError, match="chmod 600"):
         sdk_driver.scrub_environment(api_key_file=str(key_path))
-
-
-def test_a_token_and_an_api_key_together_are_refused(tmp_path):
-    # Pins: exactly one credential; two would let one silently override the other.
-    token_path, key_path = tmp_path / "a", tmp_path / "b"
-    for secret_file in (token_path, key_path):
-        secret_file.write_text("x")
-        os.chmod(secret_file, 0o600)
-    with pytest.raises(ValueError, match="not both"):
-        sdk_driver.scrub_environment(str(token_path), api_key_file=str(key_path))
 
 
 # ---- options

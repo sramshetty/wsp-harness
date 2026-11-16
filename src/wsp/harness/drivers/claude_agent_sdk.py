@@ -5,8 +5,8 @@ Guarantees, each covered by a test or a Run 0 check:
 - the model's tools are exactly the run's registered tools, as MCP tools (`tools=[]`, `strict_mcp_config`, `dontAsk`,
   no settings, skills or slash commands, a neutral system prompt);
 - a PreToolUse hook denies and logs any other tool name;
-- the credential (token or API key) is read from a mode-600 file, placed only in the SDK subprocess's environment and
-  never logged; the process environment is scrubbed first;
+- the credential (an API key; subscription logins are not used) is read from a mode-600 file, placed only in the SDK
+  subprocess's environment and never logged; the process environment is scrubbed first;
 - every SDK message goes to events.jsonl in a small stable format with plain tool names (`python`, not
   `mcp__ws__python`), which `audit.run_audit.audit_run` checks."""
 
@@ -94,28 +94,22 @@ def _read_secret(path: str) -> str:
     return open(path).read().strip()
 
 
-def scrub_environment(
-    token_file: str | None = None, keep: tuple[str, ...] = KEEP_ENV, api_key_file: str | None = None
-) -> list[str]:
-    """Remove every environment variable except a small allowlist (so neither tokens nor Claude Code session variables
-    are inherited by the SDK subprocess),
-    then set exactly one credential from a mode-600 file outside the repo: the subscription token (token_file) or an API
-    key (api_key_file), never both.
-    With neither, no credential is set (the saved Claude Code login is used). Returns the names kept.
+def scrub_environment(api_key_file: str | None = None, keep: tuple[str, ...] = KEEP_ENV) -> list[str]:
+    """Remove every environment variable except a small allowlist (so neither credentials nor Claude Code session
+    variables are inherited by the SDK subprocess), then set the API key from a mode-600 file outside the repo.
+    The API key is the only credential: Anthropic's terms do not allow a Claude subscription login or token to be used
+    with the Agent SDK, so an inherited subscription token is always removed and none can be given. Returns the names
+    kept.
 
     Args:
-        token_file: file holding a subscription token.
+        api_key_file: file holding an Anthropic API key (agent runs require it).
         keep: names of variables to leave in place.
-        api_key_file: file holding an API key.
     """
-    if token_file and api_key_file:
-        raise ValueError("give a subscription token file or an API key file, not both")
     for k in list(os.environ):
         if k not in keep:
             del os.environ[k]
     os.environ.pop("ANTHROPIC_API_KEY", None)  # an inherited key must never override the chosen credential
-    if token_file:
-        os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = _read_secret(token_file)
+    os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)  # a subscription token is never passed on, whatever `keep` says
     if api_key_file:
         os.environ["ANTHROPIC_API_KEY"] = _read_secret(api_key_file)
     os.environ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
