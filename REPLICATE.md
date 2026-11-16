@@ -59,6 +59,16 @@ A Haiku run costs about $0.5 to $2.
 `--prompt-version v2` (the default) renders the prompt from the Jinja templates in `prompts/v2`, which describe each
 problem's `prompt` field and the `score` request; `--prompt-version v1` gives the prompts of the earlier runs.
 
+## Run the positive control
+```
+uv run python scripts/run_control.py --run-dir ~/wsp_runs/control/c1
+```
+No agent and no API key: the script carries a known closed-form edit (in-context distillation into the attention output
+projections of layers 10 and 12) through the same tools, budget, logs, evaluation and audit as an agent run. It takes
+12 model calls and a few minutes. Expect about +2.7 points on the held-out set (measured on Apple MPS: 51.03% to
+53.76%, SE 0.63, 180 answers fixed and 107 broken). If it gives much less, look for a fault in the harness before
+judging agent runs. Results are in `control_summary.json` and `run/evaluation.json`.
+
 ## What to expect
 - The unedited model's exact match on the held-out set (2,671 items) is about 50.8% (it varies by about 0.2 points
   between GPUs).

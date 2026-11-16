@@ -13,6 +13,7 @@ results/**/*.log
 /scripts/*
 !/scripts/replicate_data.py
 !/scripts/run_agent.py
+!/scripts/run_control.py
 !/scripts/fetch_scope.py
 !/scripts/make_fault.py
 /.claude/
