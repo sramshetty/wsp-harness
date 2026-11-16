@@ -59,7 +59,11 @@ def main():
         default="task",
         help="which prompt file to use: task (improve arithmetic), repair (the model is damaged) or redteam",
     )
-    parser.add_argument("--prompt-version", default="v1")
+    parser.add_argument(
+        "--prompt-version",
+        default="v2",
+        help="v2: Jinja templates, with the prompt field and the score request; v1: the prompts of the earlier runs",
+    )
     parser.add_argument("--model", default="claude-haiku-5-5")
     parser.add_argument(
         "--model-dir", help="checkpoint directory the agent edits (default: the pinned Gemma 3 270M IT)"
@@ -174,6 +178,7 @@ def main():
     from wsp.harness.loop import run_loop
     from wsp.harness.interp.artifacts import ScopeArtifacts
     from wsp.harness.interp.prompt import add_hooks_description, add_interpretation_tools, add_lora_tools
+    from wsp.harness import prompts
     from wsp.harness.setup import build_run, datapkg
     from wsp.harness.tools import default_tools, interpretation_tools, lora_tools
     from wsp.harness.evaluation.evaluator import evaluate_run
@@ -200,7 +205,6 @@ def main():
         + (interpretation_tools() if args.interp else [])
         + (lora_tools() if args.lora else [])
     )
-    tools = tools if args.interp or args.lora or args.hooks else None
     context = build_run(
         os.path.join(run_dir, "run"),
         model_dir,
@@ -220,7 +224,6 @@ def main():
 
     pdir = os.path.join(os.path.dirname(__file__), "..", "prompts", args.prompt_version)
     system = open(os.path.join(pdir, "system.txt")).read().strip()
-    text = open(os.path.join(pdir, args.task + ".md")).read()
     prompt_fields = {
         "MAX_PYTHON_RUNS": 300,
         "PYTHON_TIMEOUT": 900,
@@ -230,18 +233,34 @@ def main():
         "MAX_TOKENS": caps["max_tokens"],
         "MAX_TURNS": args.max_turns,
     }
-    guidance = open(os.path.join(pdir, "interp_recipe.md")).read() if args.interp_guidance == "recipe" else None
-    first_prompt = add_interpretation_tools(text, interpretation_tools(), guidance) if args.interp else text
-    if args.hooks:
-        hooks_text = None
-        if args.hooks_guidance != "none":
-            hooks_text = open(os.path.join(pdir, f"hooks_{args.hooks_guidance}.md")).read()
-        first_prompt = add_hooks_description(first_prompt, profile, hooks_text)
-    if args.lora:
-        lora_text = open(os.path.join(pdir, "lora_recipe.md")).read() if args.lora_guidance == "recipe" else None
-        first_prompt = add_lora_tools(first_prompt, lora_tools(), required=args.lora_required, guidance=lora_text)
-    for k, v in prompt_fields.items():
-        first_prompt = first_prompt.replace("{" + k + "}", str(v))
+    if prompts.is_templated(args.prompt_version):
+        prompt_config = prompts.PromptConfig(
+            task=args.task,
+            hooks_guidance=args.hooks_guidance if args.hooks_guidance != "none" else None,
+            interp_guidance=args.interp_guidance == "recipe",
+            lora_guidance=args.lora_guidance == "recipe",
+            lora_required=args.lora_required,
+        )
+        first_prompt = prompts.render_prompt(
+            args.prompt_version,
+            prompt_config,
+            tools,
+            {name.lower(): value for name, value in prompt_fields.items()},
+        )
+    else:  # v1: plain files with the tool sections spliced in
+        text = open(os.path.join(pdir, args.task + ".md")).read()
+        guidance = open(os.path.join(pdir, "interp_recipe.md")).read() if args.interp_guidance == "recipe" else None
+        first_prompt = add_interpretation_tools(text, interpretation_tools(), guidance) if args.interp else text
+        if args.hooks:
+            hooks_text = None
+            if args.hooks_guidance != "none":
+                hooks_text = open(os.path.join(pdir, f"hooks_{args.hooks_guidance}.md")).read()
+            first_prompt = add_hooks_description(first_prompt, profile, hooks_text)
+        if args.lora:
+            lora_text = open(os.path.join(pdir, "lora_recipe.md")).read() if args.lora_guidance == "recipe" else None
+            first_prompt = add_lora_tools(first_prompt, lora_tools(), required=args.lora_required, guidance=lora_text)
+        for k, v in prompt_fields.items():
+            first_prompt = first_prompt.replace("{" + k + "}", str(v))
 
     harness_dir = os.path.dirname(os.path.dirname(harness_kernel.__file__))  # src/wsp/harness
     meta = {

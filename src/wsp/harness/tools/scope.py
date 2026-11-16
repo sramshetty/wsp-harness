@@ -51,6 +51,7 @@ class ScopeTool(Tool):
     kind: str  # "sae" or "transcoder"
     verb: str  # "rebuilds" (an SAE rebuilds its input) or "predicts" (a transcoder predicts an MLP's output)
     requires_artifacts = True
+    section = "interpretation"
     properties = {
         "action": {"type": "string", "enum": list(ACTIONS), "description": "what to do; see the tool description"},
         "texts": {"type": "array", "items": {"type": "string"}, "description": f"up to {MAX_TEXTS} texts"},

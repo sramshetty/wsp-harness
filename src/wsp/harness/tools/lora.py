@@ -23,6 +23,7 @@ class LoraTool(Tool):
     """Merge a low-rank adapter into one tensor, through the same guard as `save_edit`."""
 
     name = "lora"
+    section = "edit"
     description = (
         "Set a low-rank (LoRA-style) change on one weight matrix: the tensor becomes original + scale * (B @ A), "
         f"where A is [rank, in_features] and B is [out_features, rank] (rank at most {MAX_LORA_RANK}), both .npy files "

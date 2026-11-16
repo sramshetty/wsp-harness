@@ -45,8 +45,9 @@ class ForwardPassTool(Tool):
             (default: hooks are refused)."""
         self.policy = policy or FeedbackPolicy("both")
         self.hooks_enabled = hooks_profile is not None
-        if hooks_profile is not None:
-            self.description = f"{self.description} {describe(hooks_profile)}"
+        self.hooks_description = describe(hooks_profile) if hooks_profile is not None else None  # for the prompt
+        if self.hooks_description:
+            self.description = f"{self.description} {self.hooks_description}"
 
     def run(self, context: RunContext, request: Json | None = None) -> str:  # type: ignore[override]  # keyword args per contract
         """Validate and run `request`."""

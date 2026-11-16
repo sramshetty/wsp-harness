@@ -56,6 +56,9 @@ is scored on the whole held-out split, paired against the unedited model. Output
 `--hooks-guidance {none,hint,recipe,recipe_exact}`, `--eval-heldout N`; `--evaluate-only` re-scores a finished run.
 A Haiku run costs about $0.5 to $2.
 
+`--prompt-version v2` (the default) renders the prompt from the Jinja templates in `prompts/v2`, which describe each
+problem's `prompt` field and the `score` request; `--prompt-version v1` gives the prompts of the earlier runs.
+
 ## What to expect
 - The unedited model's exact match on the held-out set (2,671 items) is about 50.8% (it varies by about 0.2 points
   between GPUs).
