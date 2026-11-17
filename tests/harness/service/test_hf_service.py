@@ -702,7 +702,7 @@ def test_generation_hooks_that_cannot_run_are_refused_by_the_service(service, it
     # Pins: per-row values and a wrong width are refused; the request then costs nothing (it raises).
     np.save(tmp_path / "rows.npy", np.zeros((3, 640), np.float32))
     np.save(tmp_path / "narrow.npy", np.zeros(8, np.float32))
-    with pytest.raises(BadRequest, match="one vector"):
+    with pytest.raises(BadRequest, match=r"shape \[width\]$"):
         gen_hooks(
             service, items[:4], tmp_path, [{"point": "L3.attn_post", "action": "add", "values": "/work/rows.npy"}]
         )
@@ -711,3 +711,23 @@ def test_generation_hooks_that_cannot_run_are_refused_by_the_service(service, it
             service, items[:4], tmp_path, [{"point": "L3.attn_post", "action": "add", "values": "/work/narrow.npy"}]
         )
     assert not service.orig._forward_pre_hooks
+
+
+# ---- activations for the interpretation tools
+
+
+def test_captured_activations_are_the_models_hidden_states_and_follow_the_edit(service):
+    # Pins: capture returns one [tokens, 640] tensor per text; "resid" is the layer's output; "edited" uses the edit.
+    texts = ["12 + 30 = 42", "A short sentence."]
+    token_ids, captured = service.capture("original", texts, [3, 17], ["resid", "mlp_out"], FakeStore())
+    assert token_ids == [service.tok(text, add_special_tokens=True)["input_ids"] for text in texts]
+    assert set(captured) == {("resid", 3), ("resid", 17), ("mlp_out", 3), ("mlp_out", 17)}
+    for index, ids in enumerate(token_ids):
+        with torch.inference_mode():
+            hidden = service.orig(input_ids=torch.tensor([ids], device=DEVICE), output_hidden_states=True).hidden_states
+        assert captured[("resid", 3)][index].shape == (len(ids), 640)
+        assert torch.allclose(captured[("resid", 3)][index], hidden[4][0].float().cpu(), atol=1e-3)
+    _, edited = service.capture("edited", texts, [17], ["mlp_out"], FakeStore({LAYER17: half_zeroed()}))
+    assert not torch.allclose(edited[("mlp_out", 17)][0], captured[("mlp_out", 17)][0])
+    service.sync(FakeStore())  # leave the edit copy clean
+    assert service.unembedding().shape == (262144, 640) and service.decode_tokens(token_ids[0][:1]) == ["<bos>"]

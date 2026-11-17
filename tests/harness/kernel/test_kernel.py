@@ -342,3 +342,18 @@ def test_a_symlinked_interpreter_gets_its_link_target_mounted(tmp_path, kern):
     cmd = harness_kernel.bwrap_command(spec)
     i = cmd.index(str(alias))
     assert cmd[i - 2 : i + 1] == ["--ro-bind", str(real), str(alias)]
+
+
+def test_closing_the_kernel_kills_a_process_the_agents_code_started(kern):
+    # Pins: the worker's children are found and killed with it (it runs in its own session, so nothing else would).
+    import psutil
+
+    from wsp.harness.kernel.process import _descendants
+
+    child = int(
+        kern.run("import os, time\npid = os.fork()\nif pid == 0:\n    time.sleep(300)\n    os._exit(0)\npid").text
+    )
+    assert child in _descendants(kern.proc.pid) and psutil.pid_exists(child)
+    kern.close()
+    gone = not psutil.pid_exists(child) or psutil.Process(child).status() == psutil.STATUS_ZOMBIE
+    assert gone

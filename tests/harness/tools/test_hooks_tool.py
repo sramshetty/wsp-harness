@@ -162,3 +162,17 @@ def test_a_values_file_over_the_size_cap_is_refused_free(hooks_run, monkeypatch)
         hooks_run, hooks=[{"point": "L3.attn_post", "action": "add", "values": "/work/v.npy"}], positions=POSITIONS
     )
     assert "larger than" in text and hooks_run.ledger.used == 0
+
+
+def test_a_generation_request_with_hooks_goes_through_the_tool_with_its_values_file_attached(hooks_run):
+    # Pins: generate takes hooks through the tool: charged once, the file's hash is in the saved request, paths checked.
+    write_values(hooks_run, "steer.npy", np.zeros(FakeService.D_MODEL))
+    request = {"type": "generate", "model": "both", "problems": ["d1"], "n": 1}
+    hooks = [{"point": "L3.attn_post", "action": "add", "values": "/work/steer.npy"}]
+    assert "paired" in forward(hooks_run, **request, hooks=hooks) and hooks_run.ledger.used == 1
+    saved = json.load(open(os.path.join(hooks_run.dir, "requests", "fwd_1.json")))["request"]
+    assert saved["positions"] == "generated" and len(saved["hooks"][0]["values_sha256"]) == 64
+    missing = [{"point": "L3.attn_post", "action": "add", "values": "/work/none.npy"}]
+    assert forward(hooks_run, **request, hooks=missing).startswith("Refused (free)") and hooks_run.ledger.used == 1
+    captured = forward(hooks_run, **request, hooks=[{"point": "L3.attn_post", "action": "capture"}])
+    assert "capture is not available" in captured and hooks_run.ledger.used == 1

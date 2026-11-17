@@ -129,6 +129,15 @@ def test_feedback_forms_filter_what_the_agent_sees(tmp_path):
     assert FeedbackPolicy("both").filter(teacher_forced_summary) == teacher_forced_summary
 
 
+def test_the_exact_form_hides_every_log_prob_file_and_the_other_forms_keep_them():
+    # Pins: under 'exact' the file list loses the top-k and score files (whose names are not summary keys) as well.
+    files = {"input_ids": [2, 9], "topk_ids": [2, 8, 5], "topk_logprobs": [2, 8, 5], "score_original.jsonl": 2}
+    summary = {"ok": True, "files": files}
+    assert FeedbackPolicy("exact").filter(summary)["files"] == {"input_ids": [2, 9]}
+    assert FeedbackPolicy("logprob").filter(summary)["files"] == files
+    assert FeedbackPolicy("both").filter(summary)["files"] == files
+
+
 def test_a_text_longer_than_the_cap_is_refused():
     # Pins: the per-text length cap.
     with pytest.raises(BadRequest, match="longer than"):
