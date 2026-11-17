@@ -117,31 +117,32 @@ def summarize(root: str) -> list[Json]:
     return [row for row in rows if row is not None]
 
 
+def _signed(value: float) -> str:
+    return f"{value:+.2f}"
+
+
+# (row key, column title, how a number is written)
 COLUMNS = (
-    ("name", "run"),
-    ("driver", "driver"),
-    ("condition", "condition"),
-    ("passes", "passes"),
-    ("tensors", "tensors"),
-    ("heldout", "held-out"),
-    ("heldout_se", "SE"),
-    ("fixed", "fixed"),
-    ("broken", "broken"),
-    ("transfer_t1", "T1"),
-    ("transfer_t2", "T2"),
-    ("agent_best", "agent's best"),
-    ("collateral_kl", "KL"),
+    ("name", "run", str),
+    ("driver", "driver", str),
+    ("condition", "condition", str),
+    ("passes", "passes", str),
+    ("tensors", "tensors", str),
+    ("heldout", "held-out", _signed),
+    ("heldout_se", "SE", "{:.2f}".format),
+    ("fixed", "fixed", str),
+    ("broken", "broken", str),
+    ("transfer_t1", "T1", _signed),
+    ("transfer_t2", "T2", _signed),
+    ("agent_best", "agent's best", _signed),
+    ("collateral_kl", "KL", "{:.4f}".format),
 )
 
 
 def markdown(rows: list[Json]) -> str:
     """The rows as a Markdown table (gains in points, edited minus original; a dash where a run has no number)."""
-    show = lambda value: "-" if value is None else (f"{value:+.2f}" if isinstance(value, float) else str(value))
-    lines = ["| " + " | ".join(title for _, title in COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
+    lines = ["| " + " | ".join(title for _, title, _ in COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
     for row in rows:
-        cells = [
-            show(row[key]) if key != "collateral_kl" or row[key] is None else f"{row[key]:.4f}" for key, _ in COLUMNS
-        ]
-        cells[6] = cells[6].lstrip("+")  # a standard error has no sign
+        cells = ["-" if row[key] is None else write(row[key]) for key, _, write in COLUMNS]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
