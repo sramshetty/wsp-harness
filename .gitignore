@@ -17,6 +17,16 @@ results/**/*.log
 !/scripts/run_batch.py
 !/scripts/fetch_scope.py
 !/scripts/make_fault.py
+!/scripts/neuron_communities.py
+!/scripts/community_edits.py
+!/scripts/community_stack.py
+!/scripts/community_check.py
+!/scripts/error_neurons.py
+!/scripts/weight_deletions.py
+!/scripts/deletion_combine.py
+!/scripts/deletion_anatomy.py
+!/scripts/weight_variants.py
+!/scripts/run_community_edit.py
 /.claude/
 /CLAUDE.md
 /results/*

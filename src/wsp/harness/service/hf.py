@@ -311,7 +311,8 @@ class HFService:
     @staticmethod
     def _apply_actions(selected: Any, group: list[Json], row_ids: Any = None) -> Any:
         """The activations `selected` [rows, width] after the group's add, replace, scale and ablate hooks, in order
-        (a capture changes nothing). `row_ids` picks each row's values where a hook has one row of values per position."""
+        (a capture changes nothing). `row_ids` picks each row's values where a hook has one row of values per
+        position."""
         width = selected.shape[-1]
         for spec in group:
             hook, action = spec["hook"], spec["action"]
