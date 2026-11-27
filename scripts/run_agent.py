@@ -130,6 +130,12 @@ def main():
         help="add the screen tool (many candidate weight edits measured in one call; save_spec saves one)",
     )
     parser.add_argument(
+        "--screen-guidance",
+        choices=["none", "recipe"],
+        default="none",
+        help="with --screen and --community-maps: add the suggested course of action for screening to the prompt",
+    )
+    parser.add_argument(
         "--community-maps",
         help="folder of neuron-community maps (scripts/export_community_maps.py) given to the agent in "
         "/data/communities; every id they name must be in its data package",
@@ -283,6 +289,7 @@ def main():
             lora_required=args.lora_required,
             start_edit=start_edit is not None,
             community_maps=bool(args.community_maps),
+            screen_guidance=args.screen_guidance == "recipe",
         )
         first_prompt = prompts.render_prompt(
             args.prompt_version,

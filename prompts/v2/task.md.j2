@@ -60,6 +60,10 @@ SCREENING TOOLS (they measure or estimate many candidate weight edits in one cal
 - `{{ tool.name }}`: {{ tool.description }}
 {% endfor %}
 To keep a candidate, save its spec with save_spec(spec) in python: the parent stores exactly the weights that were measured (every tensor of the spec, or none if one is refused). Then confirm it with a GENERATION pass with "model": "both" on your HOLDOUT, as for any edit.
+{% if config.screen_guidance %}
+
+{% include "screen_recipe.md" %}
+{% endif %}
 {% endif %}
 
 METHOD.

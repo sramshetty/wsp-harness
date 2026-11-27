@@ -82,6 +82,8 @@ def test_guidance_or_a_requirement_without_its_tool_is_refused():
         {"lora_guidance": True},
         {"lora_required": True},
         {"community_maps": True},
+        {"screen_guidance": True},
+        {"screen": True, "screen_guidance": True},
     ):
         with pytest.raises(ValueError):
             render(**flags)
@@ -179,3 +181,11 @@ def test_community_maps_are_named_only_when_the_data_package_has_them():
     text = render(screen=True, community_maps=True)
     assert "/data/communities/ holds neuron-community maps" in text and "/data/README.txt describes them.\n3." in text
     assert "evaluation.\n3. `forward_pass`" in render(screen=True)
+
+
+def test_the_screening_recipe_follows_the_screening_tools_only_when_asked():
+    # Pins: the recipe needs the screen tool and the maps, and sits after the screening tools, before METHOD.
+    assert "SUGGESTED COURSE OF ACTION WITH THE SCREENING TOOLS" not in render(screen=True, community_maps=True)
+    text = render(screen=True, community_maps=True, screen_guidance=True)
+    recipe = text.index("SUGGESTED COURSE OF ACTION WITH THE SCREENING TOOLS")
+    assert text.index("SCREENING TOOLS (") < recipe < text.index("\nMETHOD.") and "\n\n\n" not in text
