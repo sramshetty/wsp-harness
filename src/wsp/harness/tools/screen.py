@@ -92,7 +92,7 @@ class ScreenTool(Tool):
             return f"The request failed and was NOT counted against your budget: {failure}"
         result = {
             **call.summary,
-            "pass": f"{context.ledger.used}/{context.state['budget']}",
+            "pass": context.calls_used(),
             "files_dir": f"/work/screen_{call.call_index}",
         }
         if context.closed_reason:

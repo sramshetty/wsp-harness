@@ -217,3 +217,61 @@ def test_a_crashing_driver_is_logged_with_its_traceback(run_context, caplog):
         run(run_loop(run_context, Boom([(None, text_turn())]), "TASK"))
     crash = [r for r in caplog.records if r.levelno == 40 and "run loop failed" in r.getMessage()]
     assert crash and crash[0].exc_info and "the SDK crashed" in str(crash[0].exc_info[1])
+
+
+class Clock:
+    """A monotonic clock the test moves by hand."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def timed_context(tmp_path, model_dir, monkeypatch):
+    from fakes import FakeService
+    from wsp.harness.setup import build_run
+
+    clock = Clock()
+    monkeypatch.setattr("wsp.harness.context.time.monotonic", clock)
+    (tmp_path / "data").mkdir(exist_ok=True)
+    context = build_run(
+        str(tmp_path / "run"),
+        model_dir,
+        str(tmp_path / "data"),
+        FakeService(),
+        budget=None,
+        dev_ids=["d1"],
+        allow_unsafe_launcher=True,
+        timeout=30,
+        mem_mb=4000,
+    )
+    context.clock = clock
+    yield context
+    context.close()
+
+
+def test_a_time_limited_run_has_no_call_limit_and_shows_the_time_left(timed_context):
+    # Pins: without a budget, calls are counted but never run out, and each tool result ends with the minutes left.
+    timed_context.start_clock(30 * 60)
+    for number in range(5):
+        text = dispatch(
+            timed_context, "forward_pass", {"request": {**TF, "texts": [f"t{number}"]}, "explanation": WHY}
+        ).text
+        assert text.endswith("[session time left: 30 min]") and '"pass": "%d (no call limit)"' % (number + 1) in text
+    assert timed_context.closed_reason is None and timed_context.ledger.used == 5
+
+
+def test_the_time_limit_closes_the_session_and_the_reply_ends_the_run_as_time_limit(timed_context):
+    # Pins: once the clock passes the limit every tool is refused, and the agent's reply ends the run with time_limit.
+    refused = []
+
+    def late_call():
+        timed_context.clock.now += 61
+        refused.append(dispatch(timed_context, "python", {"code": "1", "explanation": WHY}).text)
+
+    summary = run(run_loop(timed_context, FakeDriver([(late_call, text_turn())]), "TASK", time_limit=60))
+    assert summary["ended"] == "time_limit" and refused[0].startswith("Refused (not run, not counted): the session")
+    assert timed_context.state["time_limit_s"] == 60

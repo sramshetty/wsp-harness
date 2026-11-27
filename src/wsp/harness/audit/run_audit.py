@@ -104,7 +104,7 @@ def audit_run(run_dir: str, *, allowed_tools: Iterable[str] | None = None, secre
         )
     if [call["k"] for call in ledger["committed"]] != list(range(1, ledger["used"] + 1)):
         issues.append("committed pass numbers are not 1..n")
-    if ledger["used"] > ledger["budget"]:
+    if ledger["budget"] is not None and ledger["used"] > ledger["budget"]:
         issues.append("more passes than the budget")
     if ledger.get("pending"):
         issues.append("a pass is still pending (the run stopped mid-request)")

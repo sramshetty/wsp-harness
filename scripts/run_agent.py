@@ -71,6 +71,11 @@ def main():
     parser.add_argument("--effort", default=None, choices=[None, "low", "medium", "high", "xhigh", "max"])
     parser.add_argument("--budget", type=int, default=3)
     parser.add_argument(
+        "--time-limit",
+        type=float,
+        help="minutes the session may last (wall clock); replaces the model-call budget, so every call is free",
+    )
+    parser.add_argument(
         "--query-turns",
         type=int,
         default=None,
@@ -231,7 +236,7 @@ def main():
         model_dir,
         data_dir,
         service,
-        budget=args.budget,
+        budget=None if args.time_limit else args.budget,
         dev_ids=ids,
         launcher=launcher,
         caps=caps,
@@ -244,6 +249,8 @@ def main():
     )
 
     start_edit = preload_edit(context, args.start_edit) if args.start_edit else None
+    if args.time_limit and not prompts.is_templated(args.prompt_version):
+        sys.exit("--time-limit needs a templated prompt version (v2 or later), which states the limit")
     if start_edit and not prompts.is_templated(args.prompt_version):
         sys.exit("--start-edit needs a templated prompt version (v2 or later), which tells the agent about it")
     pdir = os.path.join(os.path.dirname(__file__), "..", "prompts", args.prompt_version)
@@ -256,6 +263,7 @@ def main():
         "BUDGET": args.budget,
         "MAX_TOKENS": caps["max_tokens"],
         "MAX_TURNS": args.max_turns,
+        "TIME_LIMIT_MINUTES": args.time_limit,
     }
     if prompts.is_templated(args.prompt_version):
         prompt_config = prompts.PromptConfig(
@@ -326,6 +334,7 @@ def main():
             first_prompt,
             handoff_after=args.handoff_after,
             max_turns=args.max_turns,
+            time_limit=args.time_limit * 60 if args.time_limit else None,
         )
     )
     final = context.finish()

@@ -26,7 +26,10 @@ def request_hash(request: Json, edit_state_hash: str) -> str:
 class Ledger:
     """Counts the forward-pass budget and remembers which requests were already paid for."""
 
-    def __init__(self, path: str, budget: int) -> None:
+    def __init__(self, path: str, budget: int | None) -> None:
+        """Args:
+        path: the ledger file (reloaded if it exists).
+        budget: model calls the agent may spend, or None for no limit (a run limited by time instead)."""
         self.path = path
         if os.path.exists(path):
             self.s = json.load(open(path))
@@ -55,9 +58,9 @@ class Ledger:
         return self.s["used"]
 
     @property
-    def remaining(self) -> int:
-        """Passes left."""
-        return self.s["budget"] - self.s["used"]
+    def remaining(self) -> float:
+        """Passes left (infinite without a budget)."""
+        return float("inf") if self.s["budget"] is None else self.s["budget"] - self.s["used"]
 
     def reserve(self, request: Json, edit_state_hash: str) -> str:
         """Check a request and mark it pending. Raises Refused (free) if the budget is spent or the request repeats an

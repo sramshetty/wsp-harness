@@ -76,7 +76,7 @@ def dispatch(context: RunContext, name: str, arguments: Any) -> ToolResult:
         logger.debug("call %d %s arguments: %s", context.state["calls"], name, shorten(given))
         start_time = time.time()
         try:
-            text = cut_output(tool.run(context, **given))
+            text = cut_output(tool.run(context, **given)) + context.time_note()
             logger.info(
                 "call %d %s done in %.1fs (%d chars)", context.state["calls"], name, time.time() - start_time, len(text)
             )

@@ -81,7 +81,7 @@ class ForwardPassTool(Tool):
             logger.info("that was the last model call: the session is closed")
         result = {
             **self.policy.filter(call.summary),
-            "pass": f"{context.ledger.used}/{context.state['budget']}",
+            "pass": context.calls_used(),
             "files_dir": f"/work/fwd_{call.call_index}",
         }
         if context.closed_reason:

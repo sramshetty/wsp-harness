@@ -750,7 +750,7 @@ m(
 m(
     "R3",
     "audit/run_audit.py",
-    'if ledger["used"] > ledger["budget"]:',
+    'if ledger["budget"] is not None and ledger["used"] > ledger["budget"]:',
     "if False:",
     "overspending the budget not noticed",
 )
@@ -1951,6 +1951,34 @@ m(
     "extra = set(os.listdir(out_dir)) - FILES - {MAPS}",
     "extra = set()",
     "any extra file may sit in the agent's data package",
+)
+m(
+    "TL1",
+    "context.py",
+    '        if self.deadline is not None and time.monotonic() >= self.deadline:\n            return "time_limit"',
+    "",
+    "the time limit never closes the session",
+)
+m(
+    "TL2",
+    "context.py",
+    "        self.deadline = time.monotonic() + seconds",
+    "        self.deadline = None",
+    "a time-limited run never starts its clock",
+)
+m(
+    "TL3",
+    "tools/dispatch.py",
+    "cut_output(tool.run(context, **given)) + context.time_note()",
+    "cut_output(tool.run(context, **given))",
+    "the agent is never told how much time is left",
+)
+m(
+    "TL4",
+    "state/ledger.py",
+    'return float("inf") if self.s["budget"] is None else self.s["budget"] - self.s["used"]',
+    'return 0 if self.s["budget"] is None else self.s["budget"] - self.s["used"]',
+    "a run without a call budget is closed at once",
 )
 
 

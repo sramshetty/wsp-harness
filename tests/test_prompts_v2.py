@@ -19,6 +19,7 @@ LIMITS = {
     "max_python_runs": 302,
     "python_timeout": 903,
     "python_memory_gb": 9,
+    "time_limit_minutes": None,
 }
 PROFILE = ModelProfile.gemma3_270m()
 
@@ -157,3 +158,11 @@ def test_a_warm_start_is_announced_only_when_the_run_has_a_starting_edit():
         text = render(task, start_edit=True)
         assert text.index("STARTING POINT") < text.index("TOOLS.") and "baseline you have to beat" in text
         assert "\n\n\n" not in text
+
+
+def test_a_time_limited_run_states_its_minutes_and_no_pass_budget():
+    # Pins: with a time limit the prompt gives the minutes, says passes are unlimited, and drops the budget wording.
+    tools = default_tools() + screen_tools()
+    text = render_prompt("v2", PromptConfig(), tools, {**LIMITS, "time_limit_minutes": 240.0})
+    assert "closes 240 minutes after it starts" in text and "no limit on the number of passes" in text
+    assert "budget of 61" not in text and "(61 in all)" not in text and "counts like a forward pass" not in text

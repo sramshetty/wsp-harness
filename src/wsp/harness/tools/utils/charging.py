@@ -100,5 +100,5 @@ def charged_call(
         edit_hash=context.store.state_hash(),
     )
     context.save_state()
-    logger.info("%s call %d/%d ok in %.1fs", kind, context.ledger.used, context.state["budget"], seconds)
+    logger.info("%s call %s ok in %.1fs", kind, context.calls_used(), seconds)
     return ChargedCall(summary, call_index, seconds, out_dir)

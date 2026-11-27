@@ -58,3 +58,13 @@ def test_request_identity_does_not_depend_on_key_order(tmp_path):
     budget_ledger.commit(budget_ledger.reserve({"type": "teacher_forced", "model": "original", "texts": ["a"]}, "e0"))
     with pytest.raises(Refused, match="identical"):
         budget_ledger.reserve({"texts": ["a"], "model": "original", "type": "teacher_forced"}, "e0")
+
+
+def test_a_ledger_without_a_budget_never_runs_out_but_still_refuses_repeats(tmp_path):
+    # Pins: budget None (a time-limited run) counts every call, never refuses for exhaustion, and refuses repeats.
+    ledger = Ledger(str(tmp_path / "ledger.json"), None)
+    for number in range(200):
+        ledger.commit(ledger.reserve({"type": "score", "k": number}, "state"))
+    assert ledger.used == 200 and ledger.remaining == float("inf")
+    with pytest.raises(Refused, match="identical"):
+        ledger.reserve({"type": "score", "k": 0}, "state")

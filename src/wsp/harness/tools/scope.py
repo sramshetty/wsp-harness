@@ -370,7 +370,7 @@ class ScopeTool(Tool):
         summary = call.summary
         lines = [
             f"{self.name} features, layer {layer} (width {summary['width']}), model {model}; call "
-            f"{context.ledger.used}/{context.state['budget']}. Each line: feature, activation, tokens it raises."
+            f"{context.calls_used()}. Each line: feature, activation, tokens it raises."
         ]
         for row in summary["rows"]:
             lines.append(
@@ -460,7 +460,7 @@ class ScopeTool(Tool):
         call = charged_call(context, kind="scope", prefix="scope", request=request, work=work)
         lines = [
             f"{self.name} encode, layers {wanted_layers}, model {model}; call "
-            f"{context.ledger.used}/{context.state['budget']}. Every active feature at each position is in the files."
+            f"{context.calls_used()}. Every active feature at each position is in the files."
         ]
         shown = 0
         for wanted in wanted_layers:
@@ -533,7 +533,7 @@ class ScopeTool(Tool):
 
         call = charged_call(context, kind="scope", prefix="scope", request=request, work=work)
         lines = [
-            f"{self.name} fidelity, model {model}; call {context.ledger.used}/{context.state['budget']}. How well the "
+            f"{self.name} fidelity, model {model}; call {context.calls_used()}. How well the "
             f"{self.kind} {self.verb} the model's own activations on your texts "
             "(explained variance: 1 is perfect; relative error: size of the miss), next to the same numbers measured "
             "on the unedited model's arithmetic prompts. A layer where it is much worse than the reference is where "

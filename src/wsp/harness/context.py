@@ -43,7 +43,7 @@ class RunContext:
         registry: ToolRegistry,
         dev_ids: Iterable[str],
         caps: Json,
-        budget: int,
+        budget: int | None,
         min_explanation_words: int = 8,
         artifacts: ScopeArtifacts | None = None,
         profile: ModelProfile | None = None,
@@ -56,6 +56,7 @@ class RunContext:
         self.profile = profile or ModelProfile.gemma3_270m()  # the model's architecture facts
         self.lock = threading.Lock()  # one tool call at a time
         self._seq = 0
+        self.deadline: float | None = None  # time.monotonic() at which the session closes, if the run is time-limited
         self.state: Json = {
             "budget": budget,
             "passes": ledger.used,
@@ -69,6 +70,23 @@ class RunContext:
             "tools": registry.names(),
             "done": False,
         }
+
+    def start_clock(self, seconds: float) -> None:
+        """Close the session `seconds` from now (wall-clock time, the agent's thinking and the tools' work together)."""
+        self.deadline = time.monotonic() + seconds
+        self.state["time_limit_s"] = seconds
+
+    def calls_used(self) -> str:
+        """Model calls used, against the budget if the run has one: "3/50" or "3 (no call limit)"."""
+        budget = self.state["budget"]
+        return f"{self.ledger.used}/{budget}" if budget is not None else f"{self.ledger.used} (no call limit)"
+
+    def time_note(self) -> str:
+        """The line a time-limited run adds to every tool result; empty otherwise."""
+        if self.deadline is None:
+            return ""
+        minutes = max(0.0, (self.deadline - time.monotonic()) / 60)
+        return f"\n[session time left: {minutes:.0f} min]"
 
     def record_audit(self, kind: str, **fields: Any) -> None:
         """Append one structured audit record (a decision, refusal, forward pass...) to tool_calls.jsonl."""
@@ -106,7 +124,10 @@ class RunContext:
 
     @property
     def closed_reason(self) -> str | None:
-        """Why the session is closed (all tools refused): the model-call budget is spent or the turn cap was reached."""
+        """Why the session is closed (all tools refused): the time limit passed, the model-call budget is spent or the
+        turn cap was reached."""
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            return "time_limit"
         if self.ledger.remaining <= 0:
             return "budget_spent"
         return "turn_cap" if self.state.get("turn_cap_reached") else None

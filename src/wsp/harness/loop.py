@@ -38,7 +38,7 @@ def handoff_message(task_prompt: str, context: RunContext) -> str:
         + "\n\nTHIS IS A CONTINUATION: the conversation was restarted. Your notebook (/work/notes.md) follows, then "
         "the state of your work.\n--- notes.md ---\n"
         + notes
-        + f"\n--- state ---\nPasses used: {context.ledger.used}/{context.state['budget']}. Edited tensors now: "
+        + f"\n--- state ---\nPasses used: {context.calls_used()}. Edited tensors now: "
         f"{context.store.edited()}. Continue from here."
     )
 
@@ -51,6 +51,7 @@ async def run_loop(
     handoff_after: int | None = None,
     max_turns: int = 400,
     notices: dict[int, str] | None = None,
+    time_limit: float | None = None,
 ) -> Json:
     """Drive the conversation until the agent replies without a tool call or the session closes.
 
@@ -62,10 +63,11 @@ async def run_loop(
         max_turns: close the session after this many assistant turns in all (checked between queries).
         notices: {assistant_turn_number: text}, experimenter messages added to the next prompt once (pre-registered,
             logged).
+        time_limit: close the session this many seconds after the run starts (every tool is refused from then on).
 
     Returns:
         A summary dict: sessions, assistant_turns, passes_used, edited, and `ended`: `early_finish` (the agent replied
-        before the budget was spent), `budget_spent`, `turn_cap`, or a driver failure.
+        before the budget was spent), `budget_spent`, `time_limit`, `turn_cap`, or a driver failure.
     """
 
     async def ask(text: str) -> Outcome:
@@ -83,9 +85,12 @@ async def run_loop(
             logger.error("the query failed: %s", answer.failure)
         return answer
 
+    if time_limit is not None:
+        context.start_clock(time_limit)
     logger.info(
-        "run starts: budget %s model calls, max_turns %s, handoff_after %s",
+        "run starts: budget %s model calls, time limit %s s, max_turns %s, handoff_after %s",
         context.state["budget"],
+        time_limit,
         max_turns,
         handoff_after,
     )
@@ -143,10 +148,9 @@ async def run_loop(
         finally:
             await driver.close()
     logger.info(
-        "run ended: %s (passes %d/%d, %d turns, edited=%s)",
+        "run ended: %s (passes %s, %d turns, edited=%s)",
         ended,
-        context.ledger.used,
-        context.state["budget"],
+        context.calls_used(),
         n_turns,
         bool(context.store.edited()),
     )

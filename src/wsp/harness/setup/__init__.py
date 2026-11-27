@@ -31,7 +31,7 @@ def build_run(
     data_dir: str,
     service: ForwardPassService,
     *,
-    budget: int,
+    budget: int | None,
     dev_ids: Iterable[str],
     tools: Iterable[Tool] | None = None,
     policy: FeedbackPolicy | None = None,
@@ -51,7 +51,7 @@ def build_run(
         model_dir: the model directory with model.safetensors.
         data_dir: the agent's data package (mounted read-only as /data).
         service: the forward-pass service (real or fake).
-        budget: forward passes the agent may spend.
+        budget: forward passes the agent may spend, or None for no limit (a run limited by time instead).
         dev_ids: the practice problem ids the agent may use.
         tools: the Tool instances to offer (the experiment condition); default: `default_tools(policy)`.
         policy: the feedback policy of the default forward-pass tool (ignored when `tools` is given).
