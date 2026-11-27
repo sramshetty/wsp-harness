@@ -3,6 +3,7 @@ policy to every call."""
 
 from __future__ import annotations
 
+from wsp.harness.tools.attribute import AttributeTool
 from wsp.harness.tools.base import Tool
 from wsp.harness.tools.dispatch import ToolResult, dispatch
 from wsp.harness.tools.forward_pass import ForwardPassTool
@@ -32,8 +33,8 @@ def interpretation_tools() -> list[Tool]:
 
 
 def screen_tools() -> list[Tool]:
-    """The tool that measures many candidate weight edits (sparse specs) in one call."""
-    return [ScreenTool()]
+    """The tools that measure many candidate weight edits (sparse specs) in one call and estimate single weights."""
+    return [ScreenTool(), AttributeTool()]
 
 
 def lora_tools() -> list[Tool]:
@@ -42,6 +43,7 @@ def lora_tools() -> list[Tool]:
 
 
 __all__ = [
+    "AttributeTool",
     "ForwardPassTool",
     "LoraTool",
     "PythonTool",

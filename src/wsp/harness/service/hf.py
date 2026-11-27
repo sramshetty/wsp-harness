@@ -159,6 +159,12 @@ class HFService:
         self.sync(store)
         self.poisoned = not self.matches(store, [name for name, _ in self.edit.named_parameters()])
 
+    def attribute(self, request: Json, store: EditStore, out_dir: str) -> Json:
+        """First-order estimates of deleting single MLP weights (`wsp.harness.service.attribute`)."""
+        from wsp.harness.service.attribute import run_attribute
+
+        return run_attribute(self, request, store, out_dir)
+
     def screen(self, request: Json, store: EditStore, out_dir: str) -> Json:
         """Measure candidate edits without saving them (`wsp.harness.service.screen`)."""
         from wsp.harness.service.screen import run_screen

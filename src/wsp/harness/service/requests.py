@@ -57,6 +57,10 @@ class ForwardPassService(Protocol):
         """The text of each token id."""
         ...
 
+    def attribute(self, request: Json, store: Any, out_dir: str) -> Json:
+        """First-order estimates of deleting single MLP weights; results are written under out_dir."""
+        ...
+
     def screen(self, request: Json, store: Any, out_dir: str) -> Json:
         """Measure candidate edits (sparse specs) without saving them; results are written under out_dir."""
         ...

@@ -64,6 +64,8 @@ BY_FILE = {
     H + "service/hf.py": [T + "service/test_hf_service.py", T + "service/test_screen.py"],
     H + "service/screen.py": [T + "service/test_screen.py", T + "service/test_screen_greedy.py"],
     H + "tools/screen.py": [T + "tools/test_screen_tool.py"],
+    H + "tools/attribute.py": [T + "tools/test_attribute_tool.py"],
+    H + "service/attribute.py": [T + "service/test_attribute.py"],
     H + "evaluation/evaluator.py": [T + "service/test_hf_service.py"],
 }
 
@@ -1980,6 +1982,28 @@ m(
     'return 0 if self.s["budget"] is None else self.s["budget"] - self.s["used"]',
     "a run without a call budget is closed at once",
 )
+m(
+    "AT1",
+    "tools/attribute.py",
+    'ids = distinct(problem_ids(problems, context.dev_ids), "problems")',
+    "ids = problems",
+    "attribute's problem ids bypass the data firewall",
+)
+m(
+    "AT2",
+    "tools/attribute.py",
+    "not MLP_WEIGHT.fullmatch(name) or ",
+    "",
+    "attribute accepts weights other than MLP projections",
+)
+m(
+    "AT3",
+    "service/attribute.py",
+    "estimate = -(parameters[name] * gradient)",
+    "estimate = parameters[name] * gradient",
+    "the deletion estimate has the wrong sign",
+)
+m("AT4", "service/attribute.py", "                estimate = restricted\n", "", "the neuron restriction is ignored")
 
 
 def main():

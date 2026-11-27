@@ -140,9 +140,12 @@ def test_tool_sections_appear_only_when_offered_and_use_the_tools_own_descriptio
     assert "read-only interpretation tools, described" in render(interp=True)
     assert "a low-rank edit tool, described" in render(lora=True)
     screened = render(screen=True)
-    assert "and further tools, described after them." in screened and "save_spec(spec) (see SCREENING TOOL)" in screened
-    assert f"- `screen`: {screen_tools()[0].description}" in screened
-    assert screened.index("SCREENING TOOL (") < screened.index("\nMETHOD.")
+    assert (
+        "and further tools, described after them." in screened and "save_spec(spec) (see SCREENING TOOLS)" in screened
+    )
+    for tool in screen_tools():
+        assert f"- `{tool.name}`: {tool.description}" in screened
+    assert screened.index("SCREENING TOOLS (") < screened.index("\nMETHOD.")
 
 
 def test_the_red_team_prompt_renders_its_budget():

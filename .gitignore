@@ -30,6 +30,7 @@ results/**/*.log
 !/scripts/mutation_test.py
 !/scripts/export_community_maps.py
 !/scripts/screen_control.py
+!/scripts/attribute_check.py
 /.claude/
 /CLAUDE.md
 /results/*
