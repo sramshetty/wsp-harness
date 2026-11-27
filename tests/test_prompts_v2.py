@@ -177,4 +177,5 @@ def test_community_maps_are_named_only_when_the_data_package_has_them():
     # Pins: the maps sentence points at /data/communities and its README only when configured.
     assert "/data/communities/" not in render(screen=True)
     text = render(screen=True, community_maps=True)
-    assert "/data/communities/ holds neuron-community maps" in text and "/data/README.txt describes them" in text
+    assert "/data/communities/ holds neuron-community maps" in text and "/data/README.txt describes them.\n3." in text
+    assert "evaluation.\n3. `forward_pass`" in render(screen=True)
