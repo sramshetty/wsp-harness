@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 MAX_CANDIDATES = 2000
 MAX_GREEDY_POOL = 100
 MAX_GREEDY_STEPS = 30
-MAX_ROWS = 500_000  # problems measured in one call, over all candidates (and greedy trials)
+MAX_ROWS = 2_000_000  # problems measured in one call, over all candidates (and greedy trials); about an hour
 
 
 class ScreenTool(Tool):
@@ -42,7 +42,9 @@ class ScreenTool(Tool):
         "form a pool and the tool adds, step by step, the one that gives the stack the best pooled exact_points, while "
         "it gains and no operation falls below -max_group_loss points; validate_on (ids) reports each step on other "
         "problems. Full results, and the greedy stack's spec, are in /work/screen_<k>/results.json. Save a spec with "
-        "save_spec(spec) in python. This is a screen: confirm a saved edit with forward_pass generate 'both'. "
+        "save_spec(spec) in python. This is a screen: confirm a saved edit with forward_pass generate 'both'. Every "
+        "measure comes with its standard error: choose enough problems that it is small next to the effect you are "
+        "looking for, and split a long candidate list across calls if it does not fit in one. "
         f"Limits: {MAX_CANDIDATES} candidates ({MAX_GREEDY_POOL} with greedy, {MAX_GREEDY_STEPS} steps); candidates x "
         f"problems (x steps with greedy) at most {MAX_ROWS:,}."
     )
