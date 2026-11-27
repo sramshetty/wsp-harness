@@ -7,6 +7,7 @@ import os
 import pytest
 from fakes import FakeService
 
+from wsp.harness.audit.run_audit import audit_run
 from wsp.harness.setup import build_run
 from wsp.harness.tools import AttributeTool, PythonTool, dispatch
 
@@ -80,3 +81,12 @@ def test_a_valid_call_is_charged_once_and_passes_the_normalized_request(attribut
     assert attribute_run.service.asked == [
         {"type": "attribute", "problems": ["d2", "d1"], "top": 8, "tensors": [DOWN], "neurons": ["L0.1", "L0.3"]}
     ]
+
+
+def test_the_run_audit_accepts_attribute_records(attribute_run):
+    # Pins: a run that used attribute audits clean, its calls counted with the ledger.
+    call(attribute_run, problems=["d1"], top=8)
+    attribute_run.finish()
+    report = audit_run(attribute_run.dir)
+    assert report["ok"], report["issues"]
+    assert report["info"]["passes"] == 1

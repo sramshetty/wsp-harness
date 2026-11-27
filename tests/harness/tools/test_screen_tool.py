@@ -7,6 +7,7 @@ import os
 import pytest
 from fakes import FakeService
 
+from wsp.harness.audit.run_audit import audit_run
 from wsp.harness.setup import build_run
 from wsp.harness.tools import PythonTool, ScreenTool, dispatch
 from wsp.harness.tools import screen as screen_tool
@@ -131,3 +132,12 @@ def test_a_failed_call_costs_nothing_and_can_be_retried(screen_run):
     # Pins: when the service fails, the call is not charged and the same request is not refused as a repeat.
     assert "NOT counted" in call(screen_run, candidates=GOOD, problems=["d2"]) and screen_run.ledger.used == 0
     assert "NOT counted" in call(screen_run, candidates=GOOD, problems=["d2"]) and len(screen_run.service.screened) == 2
+
+
+def test_the_run_audit_accepts_screen_records(screen_run):
+    # Pins: a run that used screen audits clean, its calls counted with the ledger.
+    call(screen_run, candidates=GOOD, problems=["d1"])
+    screen_run.finish()
+    report = audit_run(screen_run.dir)
+    assert report["ok"], report["issues"]
+    assert report["info"]["passes"] == 1

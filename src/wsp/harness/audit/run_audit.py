@@ -20,7 +20,7 @@ from wsp.harness.kernel.runtime import stnp
 from collections.abc import Iterable
 from wsp.types import Json
 
-CHARGED_KINDS = {"forward", "scope"}  # records of calls that ran the model and cost one unit
+CHARGED_KINDS = {"forward", "scope", "screen", "attribute"}  # records of calls that ran the model and cost one unit
 KINDS = {
     "python",
     "refused",
