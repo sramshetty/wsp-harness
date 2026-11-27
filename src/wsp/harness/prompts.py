@@ -32,6 +32,7 @@ class PromptConfig:
     lora_guidance: bool = False  # the suggested closed-form low-rank procedure
     lora_required: bool = False  # say that every edit must be made with `lora`
     start_edit: bool = False  # the run starts with an edit already in place (a warm start)
+    community_maps: bool = False  # the data package holds neuron-community maps in /data/communities
 
     def __post_init__(self) -> None:
         if self.task not in TASKS:
@@ -79,6 +80,8 @@ def render_prompt(
         raise ValueError("interpretation guidance needs the interpretation tools")
     if (config.lora_guidance or config.lora_required) and not edit_tools:
         raise ValueError("low-rank guidance or requirement needs the lora tool")
+    if config.community_maps and not screen_tools:
+        raise ValueError("community maps are offered as screen candidates and need the screen tool")
     environment = jinja2.Environment(
         loader=jinja2.FileSystemLoader(os.path.join(root, version)),
         undefined=jinja2.StrictUndefined,

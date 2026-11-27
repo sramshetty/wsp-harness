@@ -81,7 +81,8 @@ def call(context, **arguments):
             },
             "not in the practice set",
         ),
-        ({"candidates": "/etc/passwd", "problems": ["d1"]}, "under /work"),
+        ({"candidates": "/etc/passwd", "problems": ["d1"]}, "under /work/ or /data/"),
+        ({"candidates": "/data/../run/ledger.json", "problems": ["d1"]}, "does not exist under /data"),
         ({"candidates": GOOD, "problems": ["d1", "d1"]}, "twice"),
         (
             {
@@ -125,6 +126,15 @@ def test_a_valid_call_is_charged_once_reads_candidates_from_work_and_reports_its
     json.dump(GOOD, open(os.path.join(work, "candidates.json"), "w"))
     result = json.loads(call(screen_run, candidates="/work/candidates.json", problems=["d1"]))
     assert result["files_dir"] == "/work/screen_1" and screen_run.ledger.used == 1
+    assert screen_run.service.screened[0]["candidates"] == GOOD
+
+
+def test_candidates_may_come_from_the_read_only_data_package(screen_run):
+    # Pins: a /data path is read from the run's data package, like a /work path from the work folder.
+    maps = os.path.join(screen_run.kernel.spec.data_dir, "communities", "m")
+    os.makedirs(maps)
+    json.dump(GOOD, open(os.path.join(maps, "candidates.json"), "w"))
+    json.loads(call(screen_run, candidates="/data/communities/m/candidates.json", problems=["d1"]))
     assert screen_run.service.screened[0]["candidates"] == GOOD
 
 

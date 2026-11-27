@@ -11,7 +11,7 @@ import pytest
 from wsp.harness.audit.run_audit import audit_run
 from wsp.harness.drivers.base import Driver, Outcome
 from wsp.harness.drivers.scripted import ScriptedDriver, run_steps
-from wsp.harness.loop import CLOSING, run_loop
+from wsp.harness.loop import CLOSING, KEEP_GOING, run_loop
 from wsp.harness.tools import dispatch
 
 WHY = (
@@ -275,3 +275,23 @@ def test_the_time_limit_closes_the_session_and_the_reply_ends_the_run_as_time_li
     summary = run(run_loop(timed_context, FakeDriver([(late_call, text_turn())]), "TASK", time_limit=60))
     assert summary["ended"] == "time_limit" and refused[0].startswith("Refused (not run, not counted): the session")
     assert timed_context.state["time_limit_s"] == 60
+
+
+def test_an_early_final_reply_is_answered_with_keep_going_as_often_as_allowed(timed_context):
+    # Pins: with keep_going=2, two early replies get the reminder with the minutes left, the third ends the run.
+    driver = FakeDriver([(None, text_turn())])
+    summary = run(run_loop(timed_context, driver, "TASK", time_limit=40 * 60, keep_going=2))
+    assert driver.prompts == ["TASK", KEEP_GOING.format(minutes=40), KEEP_GOING.format(minutes=40)]
+    assert summary["ended"] == "early_finish" and summary["assistant_turns"] == 3
+    records = [json.loads(line) for line in open(os.path.join(timed_context.dir, "tool_calls.jsonl"))]
+    assert sum(record["kind"] == "notice" and record.get("keep_going") for record in records) == 2
+
+
+def test_keep_going_stops_once_three_quarters_of_the_time_is_used(timed_context):
+    # Pins: a final reply with a quarter of the time or less left ends the run, even with reminders to spare.
+    def late_reply():
+        timed_context.clock.now += 30 * 60
+
+    driver = FakeDriver([(late_reply, text_turn())])
+    summary = run(run_loop(timed_context, driver, "TASK", time_limit=40 * 60, keep_going=2))
+    assert driver.prompts == ["TASK"] and summary["ended"] == "early_finish"

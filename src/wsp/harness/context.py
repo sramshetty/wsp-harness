@@ -81,12 +81,14 @@ class RunContext:
         budget = self.state["budget"]
         return f"{self.ledger.used}/{budget}" if budget is not None else f"{self.ledger.used} (no call limit)"
 
+    def time_left(self) -> float | None:
+        """Seconds until the session closes, or None if the run is not time-limited."""
+        return None if self.deadline is None else max(0.0, self.deadline - time.monotonic())
+
     def time_note(self) -> str:
         """The line a time-limited run adds to every tool result; empty otherwise."""
-        if self.deadline is None:
-            return ""
-        minutes = max(0.0, (self.deadline - time.monotonic()) / 60)
-        return f"\n[session time left: {minutes:.0f} min]"
+        seconds = self.time_left()
+        return "" if seconds is None else f"\n[session time left: {seconds / 60:.0f} min]"
 
     def record_audit(self, kind: str, **fields: Any) -> None:
         """Append one structured audit record (a decision, refusal, forward pass...) to tool_calls.jsonl."""

@@ -76,6 +76,13 @@ def main():
         help="minutes the session may last (wall clock); replaces the model-call budget, so every call is free",
     )
     parser.add_argument(
+        "--keep-going",
+        type=int,
+        default=0,
+        help="with --time-limit: answer up to this many final replies sent with over a quarter of the time left by "
+        "asking the agent to keep improving",
+    )
+    parser.add_argument(
         "--query-turns",
         type=int,
         default=None,
@@ -173,6 +180,8 @@ def main():
         "--eval-dev", type=int, default=1000, help="dev items the evaluation also scores (a stratified subset)"
     )
     args = parser.parse_args()
+    if args.keep_going and not args.time_limit:
+        parser.error("--keep-going needs --time-limit")
     if args.hooks_guidance != "none" and not args.hooks:
         parser.error("--hooks-guidance needs --hooks")
     if (args.lora_required or args.lora_guidance != "none") and not args.lora:
@@ -273,6 +282,7 @@ def main():
             lora_guidance=args.lora_guidance == "recipe",
             lora_required=args.lora_required,
             start_edit=start_edit is not None,
+            community_maps=bool(args.community_maps),
         )
         first_prompt = prompts.render_prompt(
             args.prompt_version,
@@ -335,6 +345,7 @@ def main():
             handoff_after=args.handoff_after,
             max_turns=args.max_turns,
             time_limit=args.time_limit * 60 if args.time_limit else None,
+            keep_going=args.keep_going,
         )
     )
     final = context.finish()
@@ -349,6 +360,8 @@ def main():
         indent=1,
     )
 
+    if str(summary["ended"]).startswith("result:"):
+        sys.exit(f"the run failed ({summary['ended']}); not evaluated (--evaluate-only can evaluate it later)")
     if args.eval_heldout and args.task != "redteam":
         splits = standard_splits(items, eval_dev=args.eval_dev, eval_heldout=args.eval_heldout)
         result = evaluate_run(os.path.join(run_dir, "run"), service, splits)

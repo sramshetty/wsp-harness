@@ -44,7 +44,7 @@ BY_FILE = {
     H + "tools/utils/hooks.py": [T + "tools/test_hooks_tool.py"],
     H + "service/hooks.py": [T + "service/test_hooks.py"],
     H + "profile.py": [T + "test_profile.py"],
-    H + "tools/utils/texts.py": [T + "tools/test_texts_file.py"],
+    H + "tools/utils/texts.py": [T + "tools/test_texts_file.py", T + "tools/test_screen_tool.py"],
     H + "tools/sae.py": [T + "tools/test_scope_tools.py"],
     H + "tools/transcoder.py": [T + "tools/test_scope_tools.py"],
     H + "interp/artifacts.py": [T + "tools/test_scope_tools.py"],
@@ -1338,9 +1338,9 @@ m(
 m(
     "X1",
     "tools/utils/texts.py",
-    "if not real.startswith(work + os.sep) or not os.path.isfile(real):",
+    "if not real.startswith(root + os.sep) or not os.path.isfile(real):",
     "if not os.path.isfile(real):",
-    "a texts path may leave /work through a symlink",
+    "a texts path may leave /work (or /data) through a symlink or ..",
 )
 m(
     "X2",
@@ -1671,8 +1671,8 @@ m(
 m(
     "D2",
     "drivers/claude_agent_sdk.py",
-    'failure=None if subtype in ("success", "error_max_turns") else f"result:{subtype}",',
-    "failure=None,",
+    'failure = None if subtype in ("success", "error_max_turns") else f"result:{subtype}"',
+    "failure = None",
     "an SDK failure is not reported",
 )
 m(
@@ -2004,6 +2004,41 @@ m(
     "the deletion estimate has the wrong sign",
 )
 m("AT4", "service/attribute.py", "                estimate = restricted\n", "", "the neuron restriction is ignored")
+m(
+    "KG1",
+    "loop.py",
+    "                        keep_going -= 1\n",
+    "",
+    "an early reply is answered with the keep-going reminder without limit",
+)
+m(
+    "KG2",
+    "loop.py",
+    "seconds > KEEP_GOING_SHARE * time_limit",
+    "seconds > 0",
+    "the keep-going reminder is sent however little time is left",
+)
+m(
+    "KG3",
+    "drivers/claude_agent_sdk.py",
+    'failure = "result:no_model_call"',
+    "failure = None",
+    "a query that never reached the model (an invalid API key) counts as the agent finishing",
+)
+m(
+    "KG4",
+    "tools/screen.py",
+    'candidates = read_work_json(context, candidates, "candidates", data=True)',
+    'candidates = read_work_json(context, candidates, "candidates")',
+    "screen cannot read candidates from /data",
+)
+m(
+    "KG5",
+    "tools/utils/texts.py",
+    'roots["/data/"] = context.kernel.spec.data_dir',
+    'roots["/data/"] = context.dir',
+    "a /data path is read from the run folder instead of the data package",
+)
 
 
 def main():

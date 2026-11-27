@@ -48,7 +48,8 @@ class ScreenTool(Tool):
     )
     properties = {
         "candidates": {
-            "description": 'a list of {"name", "spec"} objects, or the /work path of a JSON file holding that list',
+            "description": 'a list of {"name", "spec"} objects, or the /work or /data path of a JSON file holding '
+            "that list",
         },
         "problems": {"type": "array", "items": {"type": "string"}, "description": "practice ids to measure on"},
         "greedy": {
@@ -103,7 +104,7 @@ class ScreenTool(Tool):
     def validate(context: RunContext, candidates: Any, problems: Any, greedy: Any, validate_on: Any) -> Json:
         """The normalized request; raises BadRequest (free) for anything malformed or too large."""
         if isinstance(candidates, str):
-            candidates = read_work_json(context, candidates, "candidates")
+            candidates = read_work_json(context, candidates, "candidates", data=True)
         limit = MAX_GREEDY_POOL if greedy is not None else MAX_CANDIDATES
         if not isinstance(candidates, list) or not 1 <= len(candidates) <= limit:
             raise BadRequest(f'"candidates" must be a list of 1 to {limit} {{"name", "spec"}} objects')

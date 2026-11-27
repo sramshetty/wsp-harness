@@ -269,6 +269,15 @@ def record(message: Any) -> Json | None:
     return None
 
 
+def no_model_call(result_record: Json) -> bool:
+    """The query's usage shows no input token at all, so the model was never reached."""
+    usage = result_record.get("usage")
+    if not isinstance(usage, dict):
+        return False
+    keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    return sum(usage.get(key) or 0 for key in keys) == 0
+
+
 def tool_uses(event_record: Json | None) -> list[str]:
     """Tool-use blocks (name and input) found in one logged event."""
     return (
@@ -340,11 +349,14 @@ class ClaudeAgentSdkDriver(Driver):
                 used_tool |= bool(tool_uses(event_record))
             if event_record["type"] == "result":
                 subtype = event_record.get("subtype")
+                failure = None if subtype in ("success", "error_max_turns") else f"result:{subtype}"
+                if failure is None and no_model_call(event_record):
+                    failure = "result:no_model_call"  # e.g. an invalid API key: the SDK reports success, 0 tokens
                 return Outcome(
                     event_record.get("num_turns")
                     or turns,  # the SDK's own count: one turn is a model reply with its tool calls
                     used_tool,
                     capped=subtype == "error_max_turns",
-                    failure=None if subtype in ("success", "error_max_turns") else f"result:{subtype}",
+                    failure=failure,
                 )
         return Outcome(turns, used_tool, failure="result:none")

@@ -81,6 +81,7 @@ def test_guidance_or_a_requirement_without_its_tool_is_refused():
         {"interp_guidance": True},
         {"lora_guidance": True},
         {"lora_required": True},
+        {"community_maps": True},
     ):
         with pytest.raises(ValueError):
             render(**flags)
@@ -169,3 +170,11 @@ def test_a_time_limited_run_states_its_minutes_and_no_pass_budget():
     text = render_prompt("v2", PromptConfig(), tools, {**LIMITS, "time_limit_minutes": 240.0})
     assert "closes 240 minutes after it starts" in text and "no limit on the number of passes" in text
     assert "budget of 61" not in text and "(61 in all)" not in text and "counts like a forward pass" not in text
+    assert "Aim for the largest gain you can confirm" in text and "Aim for the largest" not in render(screen=True)
+
+
+def test_community_maps_are_named_only_when_the_data_package_has_them():
+    # Pins: the maps sentence points at /data/communities and its README only when configured.
+    assert "/data/communities/" not in render(screen=True)
+    text = render(screen=True, community_maps=True)
+    assert "/data/communities/ holds neuron-community maps" in text and "/data/README.txt describes them" in text

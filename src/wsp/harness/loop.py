@@ -4,7 +4,8 @@ The inner cycle (model reply, tool call, tool result, repeat) belongs to the dri
 replies without a tool call; that reply is the final choice and report, and it ends the run. The other way a run ends
 is that the session closes: the model-call budget is spent or the turn cap is reached, after which every tool is
 refused (`RunContext.closed_reason`) and one closing prompt asks for the reply. The loop also delivers pre-registered
-experimenter notices and can restart the conversation with a handoff (the agent's notes and its edit state)."""
+experimenter notices, can restart the conversation with a handoff (the agent's notes and its edit state) and, in a
+time-limited run, can answer a final reply sent with much time left by asking the agent to keep improving."""
 
 from __future__ import annotations
 
@@ -27,6 +28,14 @@ CLOSING = (
     "are submitted. Say what you changed, the evidence for it and why you expect it to help (or that you submit no "
     "edit)."
 )
+
+KEEP_GOING = (
+    "NOTE FROM THE EXPERIMENTERS: you replied with {minutes:.0f} minutes of the session left. The goal is the largest "
+    "accuracy gain you can confirm on problems you did not tune on, and that time is there to raise it: keep improving "
+    "your edit (find further changes, measure them, confirm what you keep on enough problems to tell it from noise). "
+    "If you are sure you cannot improve it further, reply again without a tool call to submit."
+)
+KEEP_GOING_SHARE = 0.25  # a final reply is answered with KEEP_GOING only while more than this share of the time is left
 
 
 def handoff_message(task_prompt: str, context: RunContext) -> str:
@@ -52,6 +61,7 @@ async def run_loop(
     max_turns: int = 400,
     notices: dict[int, str] | None = None,
     time_limit: float | None = None,
+    keep_going: int = 0,
 ) -> Json:
     """Drive the conversation until the agent replies without a tool call or the session closes.
 
@@ -64,6 +74,8 @@ async def run_loop(
         notices: {assistant_turn_number: text}, experimenter messages added to the next prompt once (pre-registered,
             logged).
         time_limit: close the session this many seconds after the run starts (every tool is refused from then on).
+        keep_going: with a time limit, answer up to this many final replies sent while more than a quarter of the time
+            is left with KEEP_GOING instead of ending the run (logged as notices).
 
     Returns:
         A summary dict: sessions, assistant_turns, passes_used, edited, and `ended`: `early_finish` (the agent replied
@@ -111,6 +123,14 @@ async def run_loop(
                 if outcome.failure:
                     ended = outcome.failure
                 elif not outcome.capped:  # the model replied without a tool call: its final choice and report
+                    seconds = context.time_left()
+                    if keep_going and time_limit and seconds and seconds > KEEP_GOING_SHARE * time_limit:
+                        keep_going -= 1
+                        context.record_audit("notice", at_turn=n_turns, keep_going=True)
+                        logger.info("final reply with %.0f min left: asked to keep going", seconds / 60)
+                        outcome = await ask(KEEP_GOING.format(minutes=seconds / 60))
+                        n_turns += outcome.turns
+                        continue
                     ended = context.closed_reason or "early_finish"
                 elif n_turns >= max_turns:  # the query ran out of turns and so has the run
                     context.state["turn_cap_reached"] = True

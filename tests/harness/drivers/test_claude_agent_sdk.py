@@ -239,6 +239,14 @@ def init_msg():
     return SystemMessage("init", {"tools": PREFIXED, "apiKeySource": "none", "model": "m", "session_id": "s"})
 
 
+UNREACHED = {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}
+REACHED = {"input_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 900, "output_tokens": 40}
+
+
+def result_with(usage):
+    return ResultMessage("success", 1, 1, False, 1, "s", usage=usage)
+
+
 def turn(*tool_names, text="ok", subtype="success"):
     blocks = [ToolUseBlock(f"t{i}", tool_name, {}) for i, tool_name in enumerate(tool_names)] + [TextBlock(text)]
     return [init_msg(), AssistantMessage(blocks, "m"), ResultMessage(subtype, 1, 1, False, 1, "s")]
@@ -270,13 +278,15 @@ def test_turns_come_from_the_sdks_count_not_from_the_number_of_messages(run_cont
 
 
 def test_the_driver_counts_turns_and_tool_use_and_maps_the_result_subtype(run_context):
-    # Pins the Outcome: turns counted, tool use seen, a turn cap is not a failure, other non-success results are.
+    # Pins the Outcome: turn cap not a failure; other non-success results and a success with no input token are.
     cases = [
         (turn("mcp__ws__python"), Outcome(1, True)),
         (turn(text="plain"), Outcome(1, False)),
         (turn("mcp__ws__python", subtype="error_max_turns"), Outcome(1, True, capped=True)),
         (turn(subtype="error_during_execution"), Outcome(1, False, failure="result:error_during_execution")),
         (turn()[:2], Outcome(1, False, failure="result:none")),
+        (turn()[:2] + [result_with(UNREACHED)], Outcome(1, False, failure="result:no_model_call")),
+        (turn()[:2] + [result_with(REACHED)], Outcome(1, False)),
     ]
     for messages, expected in cases:
         driver = sdk_driver.ClaudeAgentSdkDriver(
