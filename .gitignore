@@ -28,6 +28,8 @@ results/**/*.log
 !/scripts/weight_variants.py
 !/scripts/run_community_edit.py
 !/scripts/mutation_test.py
+!/scripts/export_community_maps.py
+!/scripts/screen_control.py
 /.claude/
 /CLAUDE.md
 /results/*

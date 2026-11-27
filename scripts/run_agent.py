@@ -113,6 +113,16 @@ def main():
         help="add the lora tool (a low-rank edit the agent computes); intended with a larger --budget",
     )
     parser.add_argument(
+        "--screen",
+        action="store_true",
+        help="add the screen tool (many candidate weight edits measured in one call; save_spec saves one)",
+    )
+    parser.add_argument(
+        "--community-maps",
+        help="folder of neuron-community maps (scripts/export_community_maps.py) given to the agent in "
+        "/data/communities; every id they name must be in its data package",
+    )
+    parser.add_argument(
         "--hooks",
         action="store_true",
         help="enable hooks on teacher-forced requests (capture, add, replace, scale or ablate activations)",
@@ -188,7 +198,7 @@ def main():
     from wsp.harness import prompts
     from wsp.harness.setup import build_run, datapkg
     from wsp.harness.setup.start_edit import preload_edit
-    from wsp.harness.tools import default_tools, interpretation_tools, lora_tools
+    from wsp.harness.tools import default_tools, interpretation_tools, lora_tools, screen_tools
     from wsp.harness.evaluation.evaluator import evaluate_run, standard_splits
     from wsp.harness.service.hf import HFService
     from wsp.harness.audit.run_audit import audit_run
@@ -199,6 +209,8 @@ def main():
     configure_logging(run_dir, args.log_level)
     data_dir = os.path.join(run_dir, "data")
     datapkg.build(data_dir, n_problems=args.n_problems or None, seed=0, tokenizer=wsp_model.load_tokenizer())
+    if args.community_maps:
+        datapkg.add_maps(data_dir, os.path.expanduser(args.community_maps))
     ids = [json.loads(line)["id"] for line in open(os.path.join(data_dir, "dev.jsonl"))]
     dev_by_id = {i["id"]: i for i in synth_data.load("v1", "dev")}
     items = [dev_by_id[i] for i in ids]
@@ -212,6 +224,7 @@ def main():
         default_tools(hooks_profile=profile if args.hooks else None)
         + (interpretation_tools() if args.interp else [])
         + (lora_tools() if args.lora else [])
+        + (screen_tools() if args.screen else [])
     )
     context = build_run(
         os.path.join(run_dir, "run"),

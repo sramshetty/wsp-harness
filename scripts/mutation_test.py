@@ -1539,8 +1539,8 @@ m(
 m(
     "HK1",
     "service/hooks.py",
-    "(required with hooks).\n    \"\"\"\n    if not isinstance(hooks, list) or not 1 <= len(hooks) <= MAX_HOOKS:",
-    "(required with hooks).\n    \"\"\"\n    if not isinstance(hooks, list):",
+    '(required with hooks).\n    """\n    if not isinstance(hooks, list) or not 1 <= len(hooks) <= MAX_HOOKS:',
+    '(required with hooks).\n    """\n    if not isinstance(hooks, list):',
     "any number of hooks is accepted",
 )
 m("HK2", "service/hooks.py", "if action not in ACTIONS:", "if False:", "an unknown hook action is accepted")
@@ -1745,37 +1745,213 @@ def run(tests, timeout):
 
 # ---- sparse edit specs, save_spec and screen
 m("SP1", "state/specs.py", "or not 0 <= value < size:", "or not value < size:", "a negative spec index wraps around")
-m("SP2", "state/specs.py", "if isinstance(value, bool) or not isinstance(value, int)", "if not isinstance(value, int)", "booleans pass as spec indices")
-m("SP3", "state/specs.py", "if len(np.unique(indices)) != len(indices):", "if False:", "a spec index listed twice is accepted")
-m("SP4", "state/specs.py", "if len(np.unique(flat)) != len(flat):", "if False:", "two pieces of one spec may set the same entry")
-m("SP5", "state/specs.py", "        return math.isfinite(float(value))", "        return True", "a non-finite factor is accepted")
-m("SP6", "state/specs.py", "flat[piece_positions] = original[piece_positions] * np.float32(factor)", "flat[piece_positions] = flat[piece_positions] * np.float32(factor)", "specs compound on the current edit instead of setting original x factor")
+m(
+    "SP2",
+    "state/specs.py",
+    "if isinstance(value, bool) or not isinstance(value, int)",
+    "if not isinstance(value, int)",
+    "booleans pass as spec indices",
+)
+m(
+    "SP3",
+    "state/specs.py",
+    "if len(np.unique(indices)) != len(indices):",
+    "if False:",
+    "a spec index listed twice is accepted",
+)
+m(
+    "SP4",
+    "state/specs.py",
+    "if len(np.unique(flat)) != len(flat):",
+    "if False:",
+    "two pieces of one spec may set the same entry",
+)
+m(
+    "SP5",
+    "state/specs.py",
+    "        return math.isfinite(float(value))",
+    "        return True",
+    "a non-finite factor is accepted",
+)
+m(
+    "SP6",
+    "state/specs.py",
+    "flat[piece_positions] = original[piece_positions] * np.float32(factor)",
+    "flat[piece_positions] = flat[piece_positions] * np.float32(factor)",
+    "specs compound on the current edit instead of setting original x factor",
+)
 m("SP7", "state/specs.py", "if total > MAX_SPEC_ENTRIES:", "if False:", "the spec size cap is ignored")
 m("SP8", "state/specs.py", "elif len(shape) != 2:", "elif False:", "rows or columns of a non-matrix are attempted")
-m("SP9", "state/edits.py", "checked = {name: self.check(name, tensor) for name, tensor in sorted(tensors.items())}\n        return [self._store(name, bits, stnp.bf16_bits(self.base.f32(name))) for name, bits in checked.items()]", "return [self._store(name, self.check(name, tensor), stnp.bf16_bits(self.base.f32(name))) for name, tensor in sorted(tensors.items())]", "save_many stores tensors before every one is checked (not atomic)")
-m("SP10", "state/edits.py", "if not (bits != base_bits).any():", "if False:", "a tensor restored to the original is stored as an empty edit")
-m("SP11", "kernel/edit_bridge.py", "saved_tensors = self.store.save_many(tensors)", "saved_tensors = [self.store.save_edit(name, tensor) for name, tensor in tensors.items()]", "save_spec saves tensor by tensor (a refusal leaves a partial edit)")
-m("SP12", "state/edits.py", "return self.edits[name] if name in self.edits else original(name)", "return original(name)", "a spec discards the current edit of the tensors it touches")
-m("SP13", "state/edits.py", "        if protected:\n            raise EditRefused(", "        if False:\n            raise EditRefused(", "a protected tensor named in a spec is loaded before it is refused")
-m("SP14", "state/edits.py", "            bits = self.check(name, tensor)\n", "            bits = stnp.bf16_bits(tensor)\n", "a spec bypasses the guard (screen measures, or save_spec stores, a refused tensor)")
-m("SP15", "state/specs.py", 'or not {"tensor", "factor"} <= set(piece)', "", "a piece without a factor crashes instead of being refused")
-m("SP16", "kernel/runtime/kernel_worker.py", 'value.tolist() if hasattr(value, "tolist")', 'value.item() if hasattr(value, "item")', "save_spec fails on numpy index arrays")
-m("SC1", "service/hf.py", 'self._applied[name] = "temporary"', "pass", "a screened candidate is not marked, so the revert skips it")
-m("SC2", "service/hf.py", "        finally:\n            self.sync(store)\n            if not self.matches(store, list(tensors)):", "        finally:\n            if not self.matches(store, list(tensors)):", "a screened candidate is never reverted")
-m("SC3", "service/hf.py", "            if not torch.equal(params[name], expected):\n                return False", "            if False:\n                return False", "a failed revert goes unnoticed")
-m("SC4", "service/hf.py", "model.requires_grad_(False)", "model.requires_grad_(True)", "the service's weights can receive gradients")
-m("SC5", "service/hf.py", "        self.poisoned = not self.matches(store, [name for name, _ in self.edit.named_parameters()])", "        self.poisoned = False", "a reset that fails to restore the copy lets the service go on")
-m("SC6", "service/screen.py", "< -settings[\n                \"max_group_loss\"\n            ]", "< -float(\"inf\")", "greedy ignores the per-operation loss cap")
-m("SC7", "service/screen.py", 'if trials[name]["exact_points"][0] <= best_gain:', "if False:", "greedy keeps adding without a gain")
-m("SC8", "tools/screen.py", 'problem_ids(validate_on, context.dev_ids, "validate_on")', "validate_on", "screen's validation ids bypass the data firewall")
-m("SC9", "tools/screen.py", 'distinct(problem_ids(problems, context.dev_ids), "problems")', "problems", "screen's problem ids bypass the data firewall")
+m(
+    "SP9",
+    "state/edits.py",
+    "checked = {name: self.check(name, tensor) for name, tensor in sorted(tensors.items())}\n        return [self._store(name, bits, stnp.bf16_bits(self.base.f32(name))) for name, bits in checked.items()]",
+    "return [self._store(name, self.check(name, tensor), stnp.bf16_bits(self.base.f32(name))) for name, tensor in sorted(tensors.items())]",
+    "save_many stores tensors before every one is checked (not atomic)",
+)
+m(
+    "SP10",
+    "state/edits.py",
+    "if not (bits != base_bits).any():",
+    "if False:",
+    "a tensor restored to the original is stored as an empty edit",
+)
+m(
+    "SP11",
+    "kernel/edit_bridge.py",
+    "saved_tensors = self.store.save_many(tensors)",
+    "saved_tensors = [self.store.save_edit(name, tensor) for name, tensor in tensors.items()]",
+    "save_spec saves tensor by tensor (a refusal leaves a partial edit)",
+)
+m(
+    "SP12",
+    "state/edits.py",
+    "return self.edits[name] if name in self.edits else original(name)",
+    "return original(name)",
+    "a spec discards the current edit of the tensors it touches",
+)
+m(
+    "SP13",
+    "state/edits.py",
+    "        if protected:\n            raise EditRefused(",
+    "        if False:\n            raise EditRefused(",
+    "a protected tensor named in a spec is loaded before it is refused",
+)
+m(
+    "SP14",
+    "state/edits.py",
+    "            bits = self.check(name, tensor)\n",
+    "            bits = stnp.bf16_bits(tensor)\n",
+    "a spec bypasses the guard (screen measures, or save_spec stores, a refused tensor)",
+)
+m(
+    "SP15",
+    "state/specs.py",
+    'or not {"tensor", "factor"} <= set(piece)',
+    "",
+    "a piece without a factor crashes instead of being refused",
+)
+m(
+    "SP16",
+    "kernel/runtime/kernel_worker.py",
+    'value.tolist() if hasattr(value, "tolist")',
+    'value.item() if hasattr(value, "item")',
+    "save_spec fails on numpy index arrays",
+)
+m(
+    "SC1",
+    "service/hf.py",
+    'self._applied[name] = "temporary"',
+    "pass",
+    "a screened candidate is not marked, so the revert skips it",
+)
+m(
+    "SC2",
+    "service/hf.py",
+    "        finally:\n            self.sync(store)\n            if not self.matches(store, list(tensors)):",
+    "        finally:\n            if not self.matches(store, list(tensors)):",
+    "a screened candidate is never reverted",
+)
+m(
+    "SC3",
+    "service/hf.py",
+    "            if not torch.equal(params[name], expected):\n                return False",
+    "            if False:\n                return False",
+    "a failed revert goes unnoticed",
+)
+m(
+    "SC4",
+    "service/hf.py",
+    "model.requires_grad_(False)",
+    "model.requires_grad_(True)",
+    "the service's weights can receive gradients",
+)
+m(
+    "SC5",
+    "service/hf.py",
+    "        self.poisoned = not self.matches(store, [name for name, _ in self.edit.named_parameters()])",
+    "        self.poisoned = False",
+    "a reset that fails to restore the copy lets the service go on",
+)
+m(
+    "SC6",
+    "service/screen.py",
+    '< -settings[\n                "max_group_loss"\n            ]',
+    '< -float("inf")',
+    "greedy ignores the per-operation loss cap",
+)
+m(
+    "SC7",
+    "service/screen.py",
+    'if trials[name]["exact_points"][0] <= best_gain:',
+    "if False:",
+    "greedy keeps adding without a gain",
+)
+m(
+    "SC8",
+    "tools/screen.py",
+    'problem_ids(validate_on, context.dev_ids, "validate_on")',
+    "validate_on",
+    "screen's validation ids bypass the data firewall",
+)
+m(
+    "SC9",
+    "tools/screen.py",
+    'distinct(problem_ids(problems, context.dev_ids), "problems")',
+    "problems",
+    "screen's problem ids bypass the data firewall",
+)
 m("SC10", "tools/screen.py", "if rows > MAX_ROWS:", "if False:", "screen's size cap is ignored")
 m("SC11", "tools/screen.py", "            rows *= steps\n", "", "greedy steps are not counted in the size cap")
-m("SC12", "tools/screen.py", 'tensors = specs.flat_positions(candidate["spec"], store.base.shapes)', "tensors = {}", "malformed specs are charged instead of refused free")
-m("SC13", "tools/screen.py", "            if protected:\n                raise BadRequest", "            if False:\n                raise BadRequest", "a candidate on a protected tensor is charged instead of refused free")
-m("SC14", "tools/screen.py", "if len(set(ids)) != len(ids):", "if False:", "a repeated problem id weighs twice in screen's means")
-m("SC15", "tools/screen.py", 'if set(request["validate_on"]) & set(request["problems"]):', "if False:", "greedy's validation ids may overlap the ids it chooses on")
-m("SC16", "service/hf.py", "        if self.poisoned:\n            raise RuntimeError", "        if False:\n            raise RuntimeError", "a stopped service still runs edited requests")
+m(
+    "SC12",
+    "tools/screen.py",
+    'tensors = specs.flat_positions(candidate["spec"], store.base.shapes)',
+    "tensors = {}",
+    "malformed specs are charged instead of refused free",
+)
+m(
+    "SC13",
+    "tools/screen.py",
+    "            if protected:\n                raise BadRequest",
+    "            if False:\n                raise BadRequest",
+    "a candidate on a protected tensor is charged instead of refused free",
+)
+m(
+    "SC14",
+    "tools/screen.py",
+    "if len(set(ids)) != len(ids):",
+    "if False:",
+    "a repeated problem id weighs twice in screen's means",
+)
+m(
+    "SC15",
+    "tools/screen.py",
+    'if set(request["validate_on"]) & set(request["problems"]):',
+    "if False:",
+    "greedy's validation ids may overlap the ids it chooses on",
+)
+m(
+    "SC16",
+    "service/hf.py",
+    "        if self.poisoned:\n            raise RuntimeError",
+    "        if False:\n            raise RuntimeError",
+    "a stopped service still runs edited requests",
+)
+m(
+    "MP1",
+    "setup/datapkg.py",
+    '        if outside:\n            raise AssertionError(f"map',
+    '        if False:\n            raise AssertionError(f"map',
+    "a community map may name problems outside the agent's package",
+)
+m(
+    "MP2",
+    "setup/datapkg.py",
+    "extra = set(os.listdir(out_dir)) - FILES - {MAPS}",
+    "extra = set()",
+    "any extra file may sit in the agent's data package",
+)
 
 
 def main():

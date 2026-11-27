@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import shutil
 
 from wsp.synth import data as synth_data
 from wsp.synth import gen as synth_gen
@@ -23,6 +24,14 @@ from typing import Any
 from wsp.types import Item, Json
 
 FILES = {"dev.jsonl", "eval_prompt_format.txt", "README.txt", "manifest.json"}
+MAPS = "communities"  # optional folder of neuron-community maps
+MAPS_README = """communities/<map>/map.json: a neuron-community map of this model (how it was built, the always-on
+neurons, every community with its member neurons "L<layer>.<index>", resolution, parent and, where tested, its necessity
+and sufficiency results against matched controls) and the practice ids each stage used (ids.discovery, ids.test,
+ids.always_on_reference): keep them out of your HOLDOUT if you want an untouched check.
+communities/<map>/candidates.json: one screen candidate per community and scale (0, 0.5, 1.5, 2): its neurons'
+down_proj columns times the scale.
+"""
 FIELDS = ("id", "question", "answer", "op", "format", "digits_a", "digits_b", "carries")  # copied from the item
 README = """Practice problems for the arithmetic task (the dev split of a frozen, checksummed data version).
 dev.jsonl: one JSON object per line: id, question (the text the model is asked), answer (the reference integer),
@@ -126,7 +135,7 @@ def build(
 def verify_package(out_dir: str, version: str = "v1") -> bool:
     """Raise if anything but the listed files is present, or any problem in the package occurs in a split the agent must
     not see."""
-    extra = set(os.listdir(out_dir)) - FILES
+    extra = set(os.listdir(out_dir)) - FILES - {MAPS}
     if extra:
         raise AssertionError(f"unexpected files in the agent's data package: {sorted(extra)}")
     package_ids = {
@@ -139,3 +148,31 @@ def verify_package(out_dir: str, version: str = "v1") -> bool:
         if package_ids & hidden:
             raise AssertionError(f"{len(package_ids & hidden)} problems of the data package occur in {split}")
     return True
+
+
+def add_maps(out_dir: str, maps_dir: str) -> Json:
+    """Copy community maps (written by `scripts/export_community_maps.py`) into the package as communities/<map>/.
+
+    Raises:
+        AssertionError: a map names a problem the package does not hold.
+    """
+    package_ids = {json.loads(line)["id"] for line in open(os.path.join(out_dir, "dev.jsonl"))}
+    manifest = json.load(open(os.path.join(out_dir, "manifest.json")))
+    for name in sorted(os.listdir(maps_dir)):
+        source, target = os.path.join(maps_dir, name), os.path.join(out_dir, MAPS, name)
+        with open(os.path.join(source, "map.json")) as file:
+            named = {problem_id for ids in json.load(file)["ids"].values() for problem_id in ids}
+        outside = named - package_ids
+        if outside:
+            raise AssertionError(f"map {name} names {len(outside)} problems outside the agent's data package")
+        os.makedirs(target)
+        for file_name in ("map.json", "candidates.json"):
+            shutil.copyfile(os.path.join(source, file_name), os.path.join(target, file_name))
+            manifest["files"][f"{MAPS}/{name}/{file_name}"] = synth_data.sha256(os.path.join(target, file_name))
+    with open(os.path.join(out_dir, "README.txt"), "a") as file:
+        file.write(MAPS_README)
+    manifest["files"]["README.txt"] = synth_data.sha256(os.path.join(out_dir, "README.txt"))
+    with open(os.path.join(out_dir, "manifest.json"), "w") as file:
+        json.dump(manifest, file, indent=1)
+    verify_package(out_dir)
+    return manifest

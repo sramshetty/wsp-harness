@@ -23,7 +23,7 @@ from wsp.types import Json
 
 SCRIPTS = {"agent": "run_agent.py", "control": "run_control.py"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
-CONDITION_FLAGS = ("hooks", "lora", "interp", "lora_required", "start_edit")
+CONDITION_FLAGS = ("hooks", "lora", "interp", "screen", "lora_required", "start_edit")
 
 
 def load_plan(path: str) -> Json:

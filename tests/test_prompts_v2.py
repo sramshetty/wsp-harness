@@ -9,7 +9,7 @@ import pytest
 from wsp.harness.profile import ModelProfile
 from wsp.harness.prompts import PromptConfig, is_templated, render_prompt
 from wsp.harness.service.requests import FeedbackPolicy
-from wsp.harness.tools import default_tools, interpretation_tools, lora_tools
+from wsp.harness.tools import default_tools, interpretation_tools, lora_tools, screen_tools
 
 LIMITS = {
     "budget": 61,
@@ -23,10 +23,11 @@ LIMITS = {
 PROFILE = ModelProfile.gemma3_270m()
 
 
-def render(task="task", *, hooks=False, interp=False, lora=False, score=True, **choices):
+def render(task="task", *, hooks=False, interp=False, lora=False, screen=False, score=True, **choices):
     """Render for a run that offers the core tools plus the named extras, as the run script builds them."""
     tools = default_tools(None if score else FeedbackPolicy("exact"), PROFILE if hooks else None)
     tools += (interpretation_tools() if interp else []) + (lora_tools() if lora else [])
+    tools += screen_tools() if screen else []
     return render_prompt("v2", PromptConfig(task=task, **choices), tools, LIMITS)
 
 
@@ -37,9 +38,15 @@ def test_v2_is_templated_and_v1_is_not():
 
 @pytest.mark.parametrize("task", ["task", "repair"])
 def test_every_tool_condition_renders_with_no_template_syntax_or_placeholder_left(task):
-    # Pins: all 2 x 4 x 2 x 2 x 2 x 2 flag combinations render, and nothing unrendered reaches the agent.
-    for score, hooks_guidance, interp, lora, required, recipes in itertools.product(
-        (True, False), (False, None, "hint", "recipe_exact"), (False, True), (False, True), (False, True), (False, True)
+    # Pins: all 2 x 4 x 2 x 2 x 2 x 2 x 2 flag combinations render, and nothing unrendered reaches the agent.
+    for score, hooks_guidance, interp, lora, required, recipes, screen in itertools.product(
+        (True, False),
+        (False, None, "hint", "recipe_exact"),
+        (False, True),
+        (False, True),
+        (False, True),
+        (False, True),
+        (False, True),
     ):
         text = render(
             task,
@@ -51,6 +58,7 @@ def test_every_tool_condition_renders_with_no_template_syntax_or_placeholder_lef
             lora=lora,
             lora_required=lora and required,
             lora_guidance=lora and recipes,
+            screen=screen,
         )
         assert not re.search(r"\{\{|\{%|%\}|\{[A-Z_]+\}", text) and "\n\n\n" not in text
         assert "budget of 61 passes" in text and "5164 problems" in text and "at most 257" in text
@@ -111,7 +119,9 @@ def test_tool_sections_appear_only_when_offered_and_use_the_tools_own_descriptio
     # Pins: the basic prompt names exactly two tools; each offered tool is described with its own text, before METHOD.
     basic = render()
     assert "You have exactly two tools." in basic
-    assert not any(word in basic for word in ("HOOKS", "INTERPRETATION TOOLS", "LOW-RANK EDIT TOOL", "SUGGESTED"))
+    assert not any(
+        word in basic for word in ("HOOKS", "INTERPRETATION TOOLS", "LOW-RANK EDIT TOOL", "SUGGESTED", "save_spec")
+    )
     full = render(
         hooks=True,
         hooks_guidance="recipe_exact",
@@ -128,6 +138,10 @@ def test_tool_sections_appear_only_when_offered_and_use_the_tools_own_descriptio
     assert order == sorted(order) and full.count("SUGGESTED COURSE OF ACTION") == 3
     assert "read-only interpretation tools, described" in render(interp=True)
     assert "a low-rank edit tool, described" in render(lora=True)
+    screened = render(screen=True)
+    assert "and further tools, described after them." in screened and "save_spec(spec) (see SCREENING TOOL)" in screened
+    assert f"- `screen`: {screen_tools()[0].description}" in screened
+    assert screened.index("SCREENING TOOL (") < screened.index("\nMETHOD.")
 
 
 def test_the_red_team_prompt_renders_its_budget():

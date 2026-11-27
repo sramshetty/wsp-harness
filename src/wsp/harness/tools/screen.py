@@ -27,7 +27,7 @@ class ScreenTool(Tool):
     """Measure candidate edits on practice problems (teacher-forced), each applied only while it is measured."""
 
     name = "screen"
-    section = "edit"
+    section = "screen"
     description = (
         "Measure many candidate weight edits in one call without saving any. A candidate is "
         '{"name": str, "spec": [pieces]}; a piece is {"tensor": <model tensor name>, "rows" | "columns" | "entries": '

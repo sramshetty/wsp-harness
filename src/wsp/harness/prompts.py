@@ -53,9 +53,9 @@ def render_prompt(
     Args:
         version: the prompt version folder, for example "v2".
         config: the task and the guidance to add.
-        tools: the tools the run offers. Tools of the `interpretation` and `edit` sections are described with their
-            own descriptions; the forward-pass tool says whether hooks are enabled and whether its feedback policy
-            allows the score request.
+        tools: the tools the run offers. Tools of the `interpretation`, `edit` and `screen` sections are described
+            with their own descriptions; the forward-pass tool says whether hooks are enabled and whether its feedback
+            policy allows the score request.
         limits: the run's numbers: budget, max_turns, max_tokens, n_problems, max_python_runs, python_timeout and
             python_memory_gb.
         root: the folder that holds the prompt versions.
@@ -69,6 +69,7 @@ def render_prompt(
     tools = list(tools)
     interp_tools = [tool for tool in tools if tool.section == "interpretation"]
     edit_tools = [tool for tool in tools if tool.section == "edit"]
+    screen_tools = [tool for tool in tools if tool.section == "screen"]
     forward = next((tool for tool in tools if tool.name == "forward_pass"), None)
     hooks_description = getattr(forward, "hooks_description", None)
     policy = getattr(forward, "policy", None)
@@ -95,4 +96,5 @@ def render_prompt(
         hooks_description=hooks_description,
         interp_tools=interp_tools,
         edit_tools=edit_tools,
+        screen_tools=screen_tools,
     )

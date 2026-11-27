@@ -135,3 +135,28 @@ def test_no_size_limit_gives_the_whole_dev_split_and_still_no_hidden_item(tmp_pa
     dev_ids = sorted(item["id"] for item in synth_data.load("v1", "dev"))
     assert ids == dev_ids
     assert datapkg.verify_package(str(tmp_path / "all"))
+
+
+def write_map(maps_dir, name, ids):
+    os.makedirs(maps_dir / name)
+    json.dump({"ids": {"discovery": ids, "test": []}, "communities": []}, open(maps_dir / name / "map.json", "w"))
+    json.dump([], open(maps_dir / name / "candidates.json", "w"))
+
+
+def test_maps_are_added_with_their_hashes_and_a_map_naming_ids_outside_the_package_is_refused(tmp_path):
+    # Pins: maps land in communities/<map>/ with hashes; any id outside the package (a hidden one too) is refused.
+    package = tmp_path / "data"
+    datapkg.build(str(package), n_problems=60, seed=0)
+    inside = [json.loads(line)["id"] for line in open(package / "dev.jsonl")][:3]
+    write_map(tmp_path / "maps", "good", inside)
+    manifest = datapkg.add_maps(str(package), str(tmp_path / "maps"))
+    assert (
+        "communities/good/map.json" in manifest["files"] and "communities/<map>" in open(package / "README.txt").read()
+    )
+    for name, ids in (("hidden", [synth_data.load("v1", "heldout")[0]["id"]]), ("absent", ["dev:not-in-package"])):
+        other = tmp_path / f"package_{name}"
+        datapkg.build(str(other), n_problems=60, seed=0)
+        write_map(tmp_path / f"maps_{name}", name, inside + ids)
+        with pytest.raises(AssertionError, match="outside the agent's data package"):
+            datapkg.add_maps(str(other), str(tmp_path / f"maps_{name}"))
+        assert not os.path.exists(other / "communities" / name)
