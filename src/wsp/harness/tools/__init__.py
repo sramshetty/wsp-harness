@@ -10,6 +10,7 @@ from wsp.harness.tools.lora import LoraTool
 from wsp.harness.tools.python import PythonTool
 from wsp.harness.tools.registry import ToolRegistry
 from wsp.harness.tools.sae import SaeTool
+from wsp.harness.tools.screen import ScreenTool
 from wsp.harness.tools.transcoder import TranscoderTool
 
 from typing import TYPE_CHECKING
@@ -30,6 +31,11 @@ def interpretation_tools() -> list[Tool]:
     return [SaeTool(), TranscoderTool()]
 
 
+def screen_tools() -> list[Tool]:
+    """The tool that measures many candidate weight edits (sparse specs) in one call."""
+    return [ScreenTool()]
+
+
 def lora_tools() -> list[Tool]:
     """The low-rank edit tool of the LoRA condition (no artifacts needed)."""
     return [LoraTool()]
@@ -40,6 +46,7 @@ __all__ = [
     "LoraTool",
     "PythonTool",
     "SaeTool",
+    "ScreenTool",
     "Tool",
     "ToolRegistry",
     "ToolResult",
@@ -48,4 +55,5 @@ __all__ = [
     "dispatch",
     "interpretation_tools",
     "lora_tools",
+    "screen_tools",
 ]

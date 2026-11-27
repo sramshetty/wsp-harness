@@ -57,6 +57,10 @@ class ForwardPassService(Protocol):
         """The text of each token id."""
         ...
 
+    def screen(self, request: Json, store: Any, out_dir: str) -> Json:
+        """Measure candidate edits (sparse specs) without saving them; results are written under out_dir."""
+        ...
+
 
 def _ints(values: Any, lowest: int, highest: int, field_name: str) -> list[int]:
     if not isinstance(values, list) or not all(
@@ -66,10 +70,11 @@ def _ints(values: Any, lowest: int, highest: int, field_name: str) -> list[int]:
     return values
 
 
-def _problem_ids(request: Json, dev_ids: set[str]) -> list[str]:
-    probs = request.get("problems")
+def problem_ids(probs: Any, dev_ids: set[str], field: str = "problems") -> list[str]:
+    """`probs` as a list of practice ids (the request's `field`); raises BadRequest unless every id is one the agent
+    may use."""
     if not isinstance(probs, list) or not probs or not all(isinstance(problem_id, str) for problem_id in probs):
-        raise BadRequest('"problems" must be a non-empty list of dev item ids')
+        raise BadRequest(f'"{field}" must be a non-empty list of dev item ids')
     unknown = [problem_id for problem_id in probs if problem_id not in dev_ids]
     if unknown:
         raise BadRequest(
@@ -111,7 +116,7 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
     if request_type == "score":
         if request.get("model") not in ("original", "edited", "both"):
             raise BadRequest('"model" must be "original", "edited" or "both"')
-        probs = _problem_ids(request, dev_ids)
+        probs = problem_ids(request.get("problems"), dev_ids)
         if len(set(probs)) != len(probs):
             raise BadRequest('"problems" must not repeat an id')
         if len(probs) > caps["answers"]:
@@ -120,7 +125,7 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
     if request_type == "generate":
         if request.get("model") not in ("original", "edited", "both"):
             raise BadRequest('"model" must be "original", "edited" or "both"')
-        probs, n_samples = _problem_ids(request, dev_ids), request.get("n")
+        probs, n_samples = problem_ids(request.get("problems"), dev_ids), request.get("n")
         if not isinstance(n_samples, int) or isinstance(n_samples, bool) or n_samples < 1:
             raise BadRequest('"n" (samples per problem) must be a positive integer')
         max_tokens = request.get("max_tokens", caps["max_tokens"])

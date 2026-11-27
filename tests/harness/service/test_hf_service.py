@@ -535,7 +535,7 @@ def score_req(items, model="original"):
 
 
 def test_a_score_request_gives_the_evaluators_answer_logprob_and_matches_a_plain_forward_pass(service, items, tmp_path):
-    # Pins: score equals the evaluator's function, and its digits an unbatched pass of prompt + answer (to bf16 noise).
+    # Pins: score equals the evaluator's function, whose computation equals a plain pass when batched alike (bf16).
     subset = items[:24]
     summary = service.run(score_req(subset), FakeStore(), str(tmp_path / "s"), 1)
     rows = [json.loads(line) for line in open(tmp_path / "s" / "score_original.jsonl")]
@@ -544,11 +544,13 @@ def test_a_score_request_gives_the_evaluators_answer_logprob_and_matches_a_plain
     assert [row["answer_logprob"] for row in rows] == [record["answer_logprob"] for record in expected]
     assert summary["problems"] == 24 and summary["files"] == {"score_original.jsonl": 24}
     assert abs(summary["mean_answer_logprob"] - np.mean([row["answer_logprob"] for row in rows])) < 1e-4
-    for item, row in zip(subset[:6], rows[:6]):
+    # in bfloat16 a problem's log-probs depend on its batch (by up to about a nat), so the plain pass of each prompt +
+    # answer is compared with the evaluator's function run one problem per batch
+    unbatched = synth_score.teacher_forced(service.orig, service.tok, subset[:6], batch_size=1, log=lambda *_: None)
+    for item, record in zip(subset[:6], unbatched):
         prompt = synth_score.render(service.tok, item, "prefill")
         digits = reference_logprobs(service, prompt + item["answer"])[-len(item["answer"]) :]
-        assert np.allclose(row["digit_logprobs"], digits, atol=0.6), item["id"]
-        assert abs(row["answer_logprob"] - digits.sum()) < 0.25 * len(item["answer"]) + 0.5
+        assert np.allclose(record["digit_logprobs"], digits, atol=1e-3), item["id"]
 
 
 def test_a_paired_score_is_zero_without_an_edit_and_negative_with_a_harmful_one(service, items, tmp_path):

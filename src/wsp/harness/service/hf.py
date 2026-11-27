@@ -11,12 +11,14 @@ the fake.
   that predict the generated tokens (or everywhere); with `both`, only the edited copy is hooked.
 - teacher_forced: free texts; token log-probs, top-k, hidden states and MLP activations, with caps on tokens and bytes.
 - score: the dev items' evaluation prompts followed by the correct answer; per-digit log-probs from
-  `wsp.synth.score.teacher_forced`, the function the evaluator uses, so the agent's screen and the evaluator's
-  `answer_logprob` are the same measurement.
+  `wsp.synth.score.teacher_forced`, the function the evaluator uses, so `score` and the evaluator's `answer_logprob` are
+  the same measurement.
+- screen: candidate edits put into the edited copy one at a time and restored after each (`applied`).
 Attention probabilities and activations on generation are refused for free."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -27,12 +29,12 @@ from wsp.harness.profile import ModelProfile
 from wsp.harness.service.requests import BadRequest
 
 from typing import TYPE_CHECKING
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 from wsp.types import Item, Json
 
 if TYPE_CHECKING:
-    from wsp.harness.state.edits import EditView
+    from wsp.harness.state.edits import EditStore, EditView
 
 MAX_TOTAL_TOKENS = 524_288
 MAX_RETURN_BYTES = 3_000_000_000
@@ -63,8 +65,11 @@ class HFService:
         self.tok = wsp_model.load_tokenizer()
         self.orig = wsp_model.load_model(device, model_dir=model_dir)
         self.edit = wsp_model.load_model(device, model_dir=model_dir)
+        for model in (self.orig, self.edit):
+            model.requires_grad_(False)  # no weight ever gets a gradient, even where a tool backpropagates
         self.items = {i["id"]: i for i in items}
         self._applied: dict[str, str] = {}  # name -> state-hash of the copy currently in self.edit
+        self.poisoned = False  # set when the edited copy cannot be brought back to the store's state
         log(f"HFService ready: {len(self.items)} practice items on {device}")
 
     # ---- activations for the interpretation tools
@@ -90,6 +95,8 @@ class HFService:
     # ---- keeping the edit copy in sync with the agent's edits
     def sync(self, store: EditView) -> None:
         """Load the store's current edits into the edited copy."""
+        if self.poisoned:
+            raise RuntimeError("the edited copy could not be restored to the edit state; the service is stopped")
         torch = self.torch
         params, base = dict(self.edit.named_parameters()), dict(self.orig.named_parameters())
         want = set(store.edited())
@@ -107,6 +114,56 @@ class HFService:
                         torch.from_numpy(store.edits[name]).to(params[name].dtype).to(params[name].device)
                     )
                     self._applied[name] = tag
+
+    @contextlib.contextmanager
+    def applied(self, store: EditView, tensors: dict[str, np.ndarray]) -> Iterator[Any]:
+        """The edited copy with `tensors` (bfloat16 values) in place of the store's, only inside the block (the caller
+        has synced the copy). Afterwards every touched tensor is re-synced from the store and checked against it; a
+        mismatch resets the copy and raises."""
+        torch = self.torch
+        params = dict(self.edit.named_parameters())
+        try:
+            with torch.no_grad():
+                for name, value in tensors.items():
+                    self._applied[name] = "temporary"  # never a content tag, so sync copies it back
+                    params[name].copy_(torch.from_numpy(value).to(params[name].dtype).to(params[name].device))
+            yield self.edit
+        finally:
+            self.sync(store)
+            if not self.matches(store, list(tensors)):
+                self.reset(store)
+                raise RuntimeError("the edited copy did not match the edit state after a temporary change; reset it")
+
+    def matches(self, store: EditView, names: list[str]) -> bool:
+        """Whether these tensors of the edited copy equal the store's edits (or the original where unedited)."""
+        torch = self.torch
+        params, base = dict(self.edit.named_parameters()), dict(self.orig.named_parameters())
+        for name in names:
+            expected = (
+                torch.from_numpy(store.edits[name]).to(params[name].dtype).to(params[name].device)
+                if name in store.edits
+                else base[name]
+            )
+            if not torch.equal(params[name], expected):
+                return False
+        return True
+
+    def reset(self, store: EditView) -> None:
+        """Copy every tensor of the edited copy from the original and apply the store's edits again; if the copy still
+        differs from the store, the service refuses every later request (`poisoned`)."""
+        with self.torch.no_grad():
+            for (_, edited), (_, original) in zip(self.edit.named_parameters(), self.orig.named_parameters()):
+                edited.copy_(original)
+        self._applied.clear()
+        self.poisoned = False
+        self.sync(store)
+        self.poisoned = not self.matches(store, [name for name, _ in self.edit.named_parameters()])
+
+    def screen(self, request: Json, store: EditStore, out_dir: str) -> Json:
+        """Measure candidate edits without saving them (`wsp.harness.service.screen`)."""
+        from wsp.harness.service.screen import run_screen
+
+        return run_screen(self, request, store, out_dir)
 
     def _model(self, which: str) -> Any:
         return self.orig if which == "original" else self.edit

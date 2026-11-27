@@ -5,7 +5,7 @@ Protocol: JSON lines on the original stdin/stdout (fds 0 and 1 are then pointed 
 corrupt it); not a security boundary, the parent validates everything. Files, all exported: /model (original weights),
 /edits (current edits, one .npy per tensor) and /data (dev items), read-only, and /work (scratch, read-write). Edits are
 proposed through an RPC to the parent, which applies the guard and owns the state.
-Helpers (the authors' set): NAMES, load, load_original, save_edit, drop_edit, edited, tok."""
+Helpers (the authors' set): NAMES, load, load_original, save_edit, drop_edit, edited, tok; and save_spec."""
 
 from __future__ import annotations
 
@@ -121,6 +121,15 @@ def save_edit(name: str, tensor: Any) -> Any:
             os.remove(file_path)
 
 
+def save_spec(spec: Any) -> Any:
+    """Ask the parent to realize a sparse edit spec (the format `screen` measures) and save it: every tensor, or none
+    if the guard refuses any. Numpy or torch numbers and index arrays are turned into plain lists."""
+    plain = json.loads(
+        json.dumps(spec, default=lambda value: value.tolist() if hasattr(value, "tolist") else str(value))
+    )
+    return _rpc("save_spec", spec=plain)
+
+
 def drop_edit(name: str) -> Any:
     """Ask the parent to remove the edit of `name`."""
     return _rpc("drop_edit", name=name)
@@ -141,6 +150,7 @@ G = {
     "load": load,
     "load_original": load_original,
     "save_edit": save_edit,
+    "save_spec": save_spec,
     "drop_edit": drop_edit,
     "edited": edited,
     "tok": tok,

@@ -17,8 +17,9 @@ import os
 import numpy as np
 
 from wsp.harness.kernel.runtime import stnp
+from wsp.harness.state import specs
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 from wsp.types import Json
 
@@ -40,15 +41,15 @@ class BaseWeights:
 
     def __init__(self, path: str) -> None:
         self.path = path
-        self._shapes = stnp.shapes(path)
+        self.shapes = stnp.shapes(path)  # name -> shape
 
     def names(self) -> list[str]:
         """All tensor names."""
-        return sorted(self._shapes)
+        return sorted(self.shapes)
 
     def shape(self, name: str) -> tuple[int, ...]:
         """Shape of tensor `name`."""
-        return self._shapes[name]
+        return self.shapes[name]
 
     def f32(self, name: str) -> np.ndarray:
         """Tensor `name` as float32."""
@@ -139,8 +140,13 @@ class EditStore:
         elif os.path.exists(file_path):
             os.remove(file_path)
 
-    def save_edit(self, name: str, tensor: Any) -> Json:
-        """Guard and store an edit of `name`; raises if refused."""
+    def check(self, name: str, tensor: Any) -> np.ndarray:
+        """Apply the guard to a proposed value of `name` and return its bfloat16 bits; changes nothing.
+
+        Raises:
+            EditRefused: a protected or unknown tensor, a changed shape, non-finite values, or the whole original
+                tensor multiplied by a constant.
+        """
         if name in self.protected:
             raise EditRefused(f"save_edit refused: {name} is {self.protected[name]}; edits to it are not allowed")
         if name not in self.base.names():
@@ -159,21 +165,75 @@ class EditStore:
             raise EditRefused(f"save_edit refused: {name} contains NaN or infinite values")
         bits = stnp.bf16_bits(edit_array)
         base_bits = stnp.bf16_bits(self.base.f32(name))
+        if is_scalar_multiple(stnp.bits_to_f32(base_bits), stnp.bits_to_f32(bits)):
+            raise EditRefused(
+                f"save_edit refused: {name} is the whole original tensor multiplied by a constant; change specific "
+                "entries, rows, columns or heads instead"
+            )
+        return bits
+
+    def _store(self, name: str, bits: np.ndarray, base_bits: np.ndarray) -> Json:
+        """Store checked bits as the edit of `name`, or drop its edit when they equal the original's `base_bits`."""
+        if not (bits != base_bits).any():
+            state = self.drop_edit(name)["state_hash"] if name in self.edits else self.state_hash()
+            return {"name": name, "changed_entries": 0, "state_hash": state}
+        self.edits[name], self._bits[name] = stnp.bits_to_f32(bits), bits
+        self._export(name)
+        record = self._log("save", name, stnp.sha256_bits(bits))
+        return {"name": name, "changed_entries": int((bits != base_bits).sum()), "state_hash": record["state_hash"]}
+
+    def save_edit(self, name: str, tensor: Any) -> Json:
+        """Guard and store an edit of `name`; raises if refused."""
+        bits = self.check(name, tensor)
+        base_bits = stnp.bf16_bits(self.base.f32(name))
         if np.array_equal(bits, base_bits):
             if name in self.edits:
                 self.drop_edit(name)
             raise EditRefused(
                 f"save_edit: {name} is identical to the original (nothing stored; any earlier edit of it was dropped)"
             )
-        if is_scalar_multiple(stnp.bits_to_f32(base_bits), stnp.bits_to_f32(bits)):
+        return self._store(name, bits, base_bits)
+
+    def realize_spec(
+        self, spec: Any, load_original: Callable[[str], np.ndarray] | None = None
+    ) -> dict[str, np.ndarray]:
+        """The tensors a sparse edit spec (`state.specs`) makes on top of the current edit, guarded and rounded to
+        bfloat16 as they would be stored; tensors it leaves unchanged are left out. Both `screen` and `save_spec` go
+        through here, so the weights measured are the weights saved.
+
+        Args:
+            spec: the spec, as the agent wrote it.
+            load_original: name -> the unedited tensor (default: read from the checkpoint; `screen` passes a cache).
+
+        Raises:
+            EditRefused: a malformed spec, a protected tensor (refused before loading), or a tensor the guard refuses.
+        """
+        original = load_original or self.base.f32
+        try:
+            positions = specs.flat_positions(spec, self.base.shapes)
+        except specs.SpecError as error:
+            raise EditRefused(f"spec refused: {error}") from None
+        protected = sorted(set(positions) & set(self.protected))
+        if protected:
             raise EditRefused(
-                f"save_edit refused: {name} is the whole original tensor multiplied by a constant; change specific "
-                "entries, rows, columns or heads instead"
+                f"spec refused: {protected[0]} is {self.protected[protected[0]]}; edits to it are not allowed"
             )
-        self.edits[name], self._bits[name] = stnp.bits_to_f32(bits), bits
-        self._export(name)
-        record = self._log("save", name, stnp.sha256_bits(bits))
-        return {"name": name, "changed_entries": int((bits != base_bits).sum()), "state_hash": record["state_hash"]}
+
+        def current(name: str) -> np.ndarray:
+            return self.edits[name] if name in self.edits else original(name)
+
+        changed = {}
+        for name, tensor in specs.realize(positions, current, original).items():
+            bits = self.check(name, tensor)
+            if not np.array_equal(bits, self._bits[name] if name in self._bits else stnp.bf16_bits(original(name))):
+                changed[name] = stnp.bits_to_f32(bits)
+        return changed
+
+    def save_many(self, tensors: Mapping[str, Any]) -> list[Json]:
+        """Guard every tensor, then store them all; none is stored if any is refused by the guard. A tensor equal to
+        the original drops its edit."""
+        checked = {name: self.check(name, tensor) for name, tensor in sorted(tensors.items())}
+        return [self._store(name, bits, stnp.bf16_bits(self.base.f32(name))) for name, bits in checked.items()]
 
     def save_low_rank(self, name: str, a_factor: Any, b_factor: Any, scale: float = 1.0) -> Json:
         """Guard and store `original + scale * (b_factor @ a_factor)` for the 2-D tensor `name`, replacing any earlier

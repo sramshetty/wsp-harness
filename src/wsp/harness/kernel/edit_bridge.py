@@ -1,6 +1,7 @@
 """Turns the sandbox's edit proposals into edits. The kernel worker writes a proposed tensor under /work/.proposed and
 asks the parent to store it; this is the parent's side. It derives the file from the tensor NAME and never reads a path
-the sandbox sent, so the sandbox cannot point the parent at another file."""
+the sandbox sent, so the sandbox cannot point the parent at another file. A spec (`save_spec`) arrives as JSON and is
+realized here, from the store's own tensors, and saved: every tensor, or none if the guard refuses any."""
 
 from __future__ import annotations
 
@@ -40,6 +41,13 @@ class EditBridge:
                 raise
             logger.info("edit of %s saved (state %s)", name, self.store.state_hash()[:12])
             return saved
+        if method == "save_spec":
+            tensors = self.store.realize_spec(rpc_message.get("spec"))
+            if not tensors:
+                raise EditRefused("save_spec: the spec changes nothing (nothing stored)")
+            saved_tensors = self.store.save_many(tensors)
+            logger.info("spec saved over %d tensors (state %s)", len(saved_tensors), self.store.state_hash()[:12])
+            return {"tensors": saved_tensors, "state_hash": self.store.state_hash()}
         if method == "drop_edit":
             self.store.drop_edit(rpc_message["name"])
             logger.info("edit of %s dropped (state %s)", rpc_message["name"], self.store.state_hash()[:12])

@@ -204,6 +204,15 @@ def test_edit_hash_chain_is_logged_with_every_change(tool_server):
     assert [chain_record["action"] for chain_record in chain] == ["save", "drop"]
 
 
+def test_save_spec_from_the_kernel_saves_the_spec_with_numpy_indices(tool_server):
+    # Pins: save_spec in the kernel accepts numpy index arrays and scalars and saves through the parent, logging it.
+    spec = f"[{{'tensor': '{DOWN}', 'columns': np.array([2, 3]), 'factor': np.float32(0)}}]"
+    code = f"import numpy as np; print(save_spec({spec}))"
+    assert "state_hash" in python(tool_server, code, WHY)
+    assert tool_server.store.edited() == [DOWN] and (tool_server.store.load(DOWN)[:, 2:4] == 0).all()
+    assert [record["edited"] for record in lines(tool_server) if record["kind"] == "edit_hash"] == [[DOWN]]
+
+
 def test_a_restarted_server_resumes_the_same_budget(tmp_path, model_dir):
     # Pins crash safety: a new run context on the same folder keeps the used passes and still refuses repeated requests.
     server = make(tmp_path, model_dir)
