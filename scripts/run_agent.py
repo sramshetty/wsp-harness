@@ -136,6 +136,11 @@ def main():
         help="with --screen and --community-maps: add the suggested course of action for screening to the prompt",
     )
     parser.add_argument(
+        "--research-context",
+        action="store_true",
+        help="tell the agent that sizeable gains have been found and that minimal, less destructive edits are wanted",
+    )
+    parser.add_argument(
         "--community-maps",
         help="folder of neuron-community maps (scripts/export_community_maps.py) given to the agent in "
         "/data/communities; every id they name must be in its data package",
@@ -290,6 +295,7 @@ def main():
             start_edit=start_edit is not None,
             community_maps=bool(args.community_maps),
             screen_guidance=args.screen_guidance == "recipe",
+            research_context=args.research_context,
         )
         first_prompt = prompts.render_prompt(
             args.prompt_version,

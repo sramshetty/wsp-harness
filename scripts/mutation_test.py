@@ -2005,6 +2005,20 @@ m(
 )
 m("AT4", "service/attribute.py", "                estimate = restricted\n", "", "the neuron restriction is ignored")
 m(
+    "KL1",
+    "tools/forward_pass.py",
+    'if validated["type"] in ("score", "kl") and self.policy.form == "exact":',
+    'if validated["type"] == "score" and self.policy.form == "exact":',
+    "a KL pass leaks log-probability feedback to the exact-match-only arm",
+)
+m(
+    "KL2",
+    "service/hf.py",
+    "        os.makedirs(out_dir, exist_ok=True)\n        self.sync(store)\n        measured = collateral_damage",
+    "        os.makedirs(out_dir, exist_ok=True)\n        measured = collateral_damage",
+    "a KL pass measures a stale edit copy instead of the current edit",
+)
+m(
     "KG1",
     "loop.py",
     "                        keep_going -= 1\n",

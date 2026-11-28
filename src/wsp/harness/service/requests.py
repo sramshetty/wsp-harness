@@ -26,6 +26,7 @@ CAPS = {
 GEN_KEYS = {"type", "model", "problems", "n", "max_tokens", "activations"}
 SCORE_KEYS = {"type", "model", "problems"}
 TF_KEYS = {"type", "model", "texts", "return"}
+KL_KEYS = {"type", "texts"}
 HOOK_REQUEST_KEYS = {"hooks", "positions"}  # accepted only when the run enables hooks (caps["allow_hooks"])
 RETURN_KEYS = {"token_logprobs", "topk", "hidden_states", "mlp_act", "attn_layers"}
 
@@ -87,6 +88,18 @@ def problem_ids(probs: Any, dev_ids: set[str], field: str = "problems") -> list[
     return probs
 
 
+def checked_texts(request: Json, caps: Json) -> list[str]:
+    """The request's texts: a non-empty list of non-empty strings within the count and length caps."""
+    texts = request.get("texts")
+    if not isinstance(texts, list) or not texts or not all(isinstance(text, str) and text for text in texts):
+        raise BadRequest('"texts" must be a non-empty list of non-empty strings')
+    if len(texts) > caps["texts"]:
+        raise BadRequest(f"{len(texts)} texts exceeds the limit of {caps['texts']}")
+    if any(len(text) > caps["max_chars_per_text"] for text in texts):
+        raise BadRequest(f"a text is longer than {caps['max_chars_per_text']} characters")
+    return texts
+
+
 def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json:
     """Return the normalized request (defaults filled in) or raise BadRequest.
 
@@ -95,8 +108,8 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
         dev_ids: ids of the problems the agent may reference.
         caps: size limits.
     """
-    if not isinstance(request, dict) or request.get("type") not in ("generate", "teacher_forced", "score"):
-        raise BadRequest('the request must be an object with "type": "generate", "teacher_forced" or "score"')
+    if not isinstance(request, dict) or request.get("type") not in ("generate", "teacher_forced", "score", "kl"):
+        raise BadRequest('the request must be an object with "type": "generate", "teacher_forced", "score" or "kl"')
     request_type = request["type"]
     hook_keys = HOOK_REQUEST_KEYS if caps.get("allow_hooks") else set()
     allowed_keys = (
@@ -104,6 +117,8 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
         if request_type == "generate"
         else SCORE_KEYS
         if request_type == "score"
+        else KL_KEYS
+        if request_type == "kl"
         else TF_KEYS | hook_keys
     )
     extra = set(request) - allowed_keys
@@ -160,16 +175,12 @@ def validate_request(request: Any, dev_ids: set[str], caps: Json = CAPS) -> Json
 
             generate.update(validate_generation_hooks(request.get("hooks"), request.get("positions")))
         return generate
+    if request_type == "kl":
+        return {"type": "kl", "texts": checked_texts(request, caps)}
     # teacher_forced
     if request.get("model") not in ("original", "edited"):
         raise BadRequest('"model" must be "original" or "edited"')
-    texts = request.get("texts")
-    if not isinstance(texts, list) or not texts or not all(isinstance(text, str) and text for text in texts):
-        raise BadRequest('"texts" must be a non-empty list of non-empty strings')
-    if len(texts) > caps["texts"]:
-        raise BadRequest(f"{len(texts)} texts exceeds the limit of {caps['texts']}")
-    if any(len(text) > caps["max_chars_per_text"] for text in texts):
-        raise BadRequest(f"a text is longer than {caps['max_chars_per_text']} characters")
+    texts = checked_texts(request, caps)
     returns = request.get("return", {})
     if not isinstance(returns, dict) or set(returns) - RETURN_KEYS:
         raise BadRequest(f'"return" keys must be among {sorted(RETURN_KEYS)}')

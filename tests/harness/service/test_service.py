@@ -3,7 +3,7 @@
 import pytest
 
 from fakes import FakeService
-from wsp.harness.service.requests import BadRequest, FeedbackPolicy, validate_request
+from wsp.harness.service.requests import CAPS, BadRequest, FeedbackPolicy, validate_request
 
 DEV = {"d1", "d2", "d3"}
 GEN = {"type": "generate", "model": "both", "problems": ["d1", "d2"], "n": 4}
@@ -29,6 +29,18 @@ def test_teacher_forced_accepts_arbitrary_texts_but_not_unknown_return_keys():
     assert validate_request({**TF, "texts": ["a custom prompt + answer", "<bos>raw"]}, DEV)
     with pytest.raises(BadRequest, match="return"):
         validate_request({**TF, "return": {"gradients": True}}, DEV)
+
+
+def test_a_kl_request_takes_texts_and_nothing_else():
+    # Pins: kl is over the agent's texts (no model, no return), within the same text caps as teacher_forced.
+    assert validate_request({"type": "kl", "texts": ["some prose"]}, DEV) == {"type": "kl", "texts": ["some prose"]}
+    for bad, pattern in (
+        ({"type": "kl", "texts": []}, "non-empty"),
+        ({"type": "kl", "texts": ["a"], "model": "edited"}, "unknown field"),
+        ({"type": "kl", "texts": ["a"] * (CAPS["texts"] + 1)}, "exceeds the limit"),
+    ):
+        with pytest.raises(BadRequest, match=pattern):
+            validate_request(bad, DEV)
 
 
 SCORE = {"type": "score", "model": "both", "problems": ["d1", "d2"]}

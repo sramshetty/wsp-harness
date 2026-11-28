@@ -636,6 +636,15 @@ class HFService:
         }
 
     # ---- score (the correct answer's log-probability on the evaluation prompt)
+    def _kl(self, request: Json, store: EditView, out_dir: str) -> Json:
+        """How far the edited model's next-token distributions are from the original's on the agent's texts."""
+        from wsp.harness.evaluation.collateral import collateral_damage
+
+        os.makedirs(out_dir, exist_ok=True)
+        self.sync(store)
+        measured = collateral_damage(self, request["texts"])
+        return {"ok": True, "type": "kl", "edited_tensors": len(store.edited()), **measured}
+
     def _score(self, request: Json, store: EditView, out_dir: str) -> Json:
         from wsp.synth import score as synth_score
 
@@ -700,5 +709,10 @@ class HFService:
 
     def run(self, request: Json, store: EditView, out_dir: str, call_index: int) -> Json:
         """Execute one forward-pass request; writes its result under `out_dir` as call `call_index`."""
-        handlers = {"generate": self._generate, "score": self._score, "teacher_forced": self._teacher_forced}
+        handlers = {
+            "generate": self._generate,
+            "score": self._score,
+            "teacher_forced": self._teacher_forced,
+            "kl": self._kl,
+        }
         return handlers[request["type"]](request, store, out_dir)

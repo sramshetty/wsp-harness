@@ -34,6 +34,7 @@ class PromptConfig:
     start_edit: bool = False  # the run starts with an edit already in place (a warm start)
     community_maps: bool = False  # the data package holds neuron-community maps in /data/communities
     screen_guidance: bool = False  # the suggested course of action for the screening tools and the maps
+    research_context: bool = False  # say that sizeable gains have been found and minimal edits are wanted
 
     def __post_init__(self) -> None:
         if self.task not in TASKS:

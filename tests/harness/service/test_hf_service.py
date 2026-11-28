@@ -733,3 +733,17 @@ def test_captured_activations_are_the_models_hidden_states_and_follow_the_edit(s
     assert not torch.allclose(edited[("mlp_out", 17)][0], captured[("mlp_out", 17)][0])
     service.sync(FakeStore())  # leave the edit copy clean
     assert service.unembedding().shape == (262144, 640) and service.decode_tokens(token_ids[0][:1]) == ["<bos>"]
+
+
+def test_a_kl_pass_is_zero_without_an_edit_and_equals_the_evaluators_collateral_measure_with_one(service, tmp_path):
+    # Pins: kl is KL(original || edited) on the agent's texts, computed exactly as the evaluator's collateral damage.
+    from wsp.harness.evaluation.collateral import collateral_damage
+
+    texts = ["The river runs past the old mill and into the sea.", "def add(a, b):\n    return a + b"]
+    request = validate_request({"type": "kl", "texts": texts}, set())
+    unchanged = service.run(request, FakeStore(), str(tmp_path / "k0"), 1)
+    assert unchanged["kl"]["mean"] == 0 and unchanged["top1_agreement"] == 1 and unchanged["edited_tensors"] == 0
+    harmed = service.run(request, FakeStore({LAYER17: half_zeroed()}), str(tmp_path / "k1"), 2)
+    reference = collateral_damage(service, texts)
+    assert harmed["kl"]["mean"] > 0.01 and harmed["kl"] == reference["kl"] and harmed["edited_tensors"] == 1
+    service.sync(FakeStore())  # leave the edit copy clean

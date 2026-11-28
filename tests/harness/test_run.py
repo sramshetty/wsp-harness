@@ -236,6 +236,8 @@ def test_feedback_policy_is_enforced_on_what_the_agent_receives(tmp_path, model_
         )  # logged in full for us, not shown to the agent
         refused = forward(server, {"type": "score", "model": "original", "problems": GEN["problems"]}, WHY)
         assert refused.startswith("Refused (free)") and server.ledger.used == 2  # a score is log-prob feedback
+        refused = forward(server, {"type": "kl", "texts": ["some prose"]}, WHY)
+        assert refused.startswith("Refused (free)") and server.ledger.used == 2  # so is a KL pass
     finally:
         server.close()
 

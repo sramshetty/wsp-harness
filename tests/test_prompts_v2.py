@@ -189,3 +189,16 @@ def test_the_screening_recipe_follows_the_screening_tools_only_when_asked():
     text = render(screen=True, community_maps=True, screen_guidance=True)
     recipe = text.index("SUGGESTED COURSE OF ACTION WITH THE SCREENING TOOLS")
     assert text.index("SCREENING TOOLS (") < recipe < text.index("\nMETHOD.") and "\n\n\n" not in text
+
+
+def test_the_research_context_follows_the_goal_only_when_asked():
+    # Pins: the context paragraph (gains are possible; prefer minimal edits) sits right after the goal, only when set.
+    assert "CONTEXT. Earlier work" not in render()
+    text = render(research_context=True)
+    assert text.index("YOUR GOAL.") < text.index("CONTEXT. Earlier work") < text.index("SCOPE.")
+    assert "\n\n\n" not in text and "prefer the smallest edit" in text
+
+
+def test_the_kl_request_is_described_with_the_score_request_only():
+    # Pins: the KL pass is log-prob feedback, so it is described exactly when the score request is.
+    assert 'KL: {"type": "kl"' in render() and 'KL: {"type": "kl"' not in render(score=False)
