@@ -81,6 +81,11 @@ transfer splits, the best gain the agent itself measured, and the collateral KL.
 edit instead of from the unedited model, pass `--start-edit RUN_FOLDER` to `run_agent.py` (for example a control run);
 the comparison stays with the unedited model.
 
+## Published runs
+`runs/` holds the agent runs we share, with their inputs, final edits and trajectories. `scripts/verify_run.py` checks
+one against its recorded hashes and, with `--evaluate`, scores its edit again without an agent or API key; see
+`runs/README.md`.
+
 ## What to expect
 - The unedited model's exact match on the held-out set (2,671 items) is about 50.8% (it varies by about 0.2 points
   between GPUs).

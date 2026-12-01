@@ -1,0 +1,16 @@
+{
+ "version": "v1",
+ "n": 5164,
+ "seed": 0,
+ "files": {
+  "dev.jsonl": "0a3e4db91c1efe0ca3c1a52b78523a5961e2056749862e4c1c7558173afb9628",
+  "eval_prompt_format.txt": "fb54d35eb5a70a9b1ae7cb46bfa7ec64a87c8140c6cfb1f71ba9e822508a3717",
+  "README.txt": "3c1c96f3540aa116d5798bfcd32872cd1b2d6eac5866f3718f899948c848c327",
+  "communities/all/map.json": "a535eed6a62dffd550aef882a7c44266e9a6cb94fc72c0b982b88e9932cf3fdf",
+  "communities/all/candidates.json": "c77f68756cd3eda6e5c611d9b428f36b2025a1ef7ef6a3d66520d780972e223d",
+  "communities/mul_units/map.json": "5d0ae06728627ad242c4d85ecbb8961f830bb2fe274046051ff9a33d169741a1",
+  "communities/mul_units/candidates.json": "cdcb0519292fea0f574d527add959589ed38914598340944ec0430a67193e664",
+  "communities/mul_wrong/map.json": "cbc301e16530776fe6c1d91e3ce8fb7856d5be4907be7e5dae54bde6f0cc584c",
+  "communities/mul_wrong/candidates.json": "ff9a5be6c71f0fda017537ef617daa4d4b129889cb8336462e3f8737769bf375"
+ }
+}

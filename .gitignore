@@ -31,6 +31,8 @@ results/**/*.log
 !/scripts/export_community_maps.py
 !/scripts/screen_control.py
 !/scripts/attribute_check.py
+!/scripts/export_run.py
+!/scripts/verify_run.py
 /.claude/
 /CLAUDE.md
 /results/*

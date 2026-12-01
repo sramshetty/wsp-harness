@@ -1,0 +1,31 @@
+# Notes
+- No edit yet. Diagnosis: generating original on all dev in 6 random batches (/work/batches.json).
+- DEV=/work/DEV.json (900: 300 per op, ids used by community maps, digits_a>1). HOLDOUT=/work/HOLDOUT.json (900: add/sub never used by maps, mul from map ids not in DEV). Baseline diag (512 random): 48.6% (add65 sub44 mul39).
+- EDIT A (saved, /work/spec_A.json): greedy stack from screen_3 (13 down_proj columns): delete L1.702, L4.277, L4.1991, L17.1217, L4.799, L6.796; x1.5 L1.1228, L2.1639, L2.1981, L3.1799, L6.1210; x2 L2.1085, L11.822. TF screen DEVS +8.5 exact pts (SE1.7). Next: generate both on DEV(900).
+- NOTE: screens cost ~1.6ms per cand*problem (1580x600 took 26 min).
+- EDIT A gen both DEV900: +6.11 pts (SE 1.42), 111 w->r, 56 r->w. add+1.3 sub+12.3 mul+4.7. (fwd_4)
+- LOO screen_5: restoring L1.1228,L2.1981,L6.1210,L6.796 ~0 -> dropped. EDIT A2 saved (/work/spec_A2.json, 9 cols): del L1.702,L4.277,L4.1991,L17.1217,L4.799; x1.5 L2.1639,L3.1799; x2 L2.1085,L11.822. Key: L1.702(-3.8 if restored), L4.1991(-3.3), L17.1217(-2), L2.1639(sub -6.8).
+- screen_6 (1374 small-comm cands from all/mul_units on top of A2, ids DEV[500:900]): best +2.25 (SE1.2) - likely noise. Greedy test of top40 on DEVS next.
+- screen_7: greedy of screen_6 top40 on DEV[0:500] -> +1.0 max, noise. Community additions exhausted.
+- Next: head screen (o_proj per-head columns x0/0.5/1.5/2) on top of A2, /work/pool_heads.json.
+- screen_8 heads: nothing (max +0.6). attribute_9 (down_proj, 196 DEVS probs on A2). pool3 = top60 neuron cols x{0,.5} + top150 single entries; screen on DEV[500:900].
+- screens 10/11 (attribution singles/neurons on A2): no replicable additions.
+- !! Selection bias: A gen gain on DEVS +8.5, on DEV[600:] only +1.3+-2.6. Built VAL=/work/VAL.json (600, 200/op, disjoint from DEV/HOLDOUT). Dropped all edits (now original). Screening A pieces + top30 mul_wrong cands on VAL.
+- screen_12 on VAL (from original): A2_full +6.5 (SE1.66), A_full +6.2, only L1.702 del +5.5 (SE1.5), only L4.1991 del +3.5 (SE1.0), c352(L4.277+L4.1991) +2.5. Others ~noise. Re-saved A2; gen both on VAL next.
+- A2 gen both VAL600 (fwd_13): +6.17 (SE1.71), w->r 72, r->w 35; add +10, sub +8.5, mul 0.0. CONFIRMED independent.
+- Mechanism (fwd_14 TF acts on VAL300, original): at answer/pre-answer positions L1.702 act ~0.70+-0.02 (near-constant, on digits too), L4.1991 ~-0.36+-0.03 everywhere (always-on). They inject near-constant bias vectors at digit positions; deleting removes a harmful offset.
+- fwd_15 all-layer acts (VAL100). /work/neuron_stats.pkl. pool5 = 400 bias-like neurons (mean/std>2 at answer-pred positions, ranked by |mean|*colnorm) deletion; screen on DEV[0:500] on top of A2.
+- screen_16 bias-like deletions on A2: nothing (max +1.2). VAL2=/work/VAL2.json (600 fresh). Slices: B1=L1.702 del; B2=+L4.1991 del; B3=B2+L2.1085x2,L11.822x2,L2.1639x1.5; B4=B3+L1.1228x1.5. Dropped edits (original) to screen slices on VAL2.
+- screen_17 VAL2 (from orig): B3 +6.17(1.54), B4 +6.0, B2 +5.17, B1 +4.5, A2 +4.17. SAVED B3 (/work/spec_B3.json): del L1.702, L4.1991; x2 L2.1085, L11.822; x1.5 L2.1639. Next gen both VAL2.
+- B3 gen both VAL2 (fwd_18): +6.0 (SE1.53), w->r 61, r->w 25; add+6 sub+10 mul+2.
+- KL B3 on 20 non-task texts (fwd_19): mean KL 0.227, max 0.83, top1 agree 0.899. Too big. L1.702 act at BOS = -6.66 (huge). Testing KL per component: now saved B1 only.
+- KL B1 (L1.702 only, fwd_20): 0.233 mean -> all of B3's KL comes from L1.702 (BOS neuron: act -6.67 at pos0/1, ~0.5 elsewhere). Now saved C = B3 minus L1.702 for KL.
+- KL C (fwd_21): mean 0.0115, max 0.062, top1 0.972. Quiet. Saved C currently.
+- C gen VAL2 (fwd_23): +3.67 (SE1.12), 34/12. B3 +6.0 same set. L1.702 x0.5 gives nothing (-1.2 TF) -> threshold/BOS effect. Re-saved B3 (current best).
+- screen_24 (BOS neurons deletion on B3): nothing. Now strength sweep of B3 pieces on DEV[0:500].
+- screen_25 strength sweep on B3: all pieces at good strength; L1.702 negative factor -> collapse (-53 pts), 0.25 -> -4: cliff near 0 (BOS/sink threshold). FROZEN B3 (saved). Next: HOLDOUT gen both.
+- HOLDOUT gen both B3 (fwd_26): +4.11 (SE1.23), w->r 80, r->w 43; add+3.0 sub+8.8 mul+1.7. CONFIRMED. B3 = final candidate unless something better.
+- screen_27 L0.1405 rescale on B3: nothing. Next greedy pool8 (VAL-replicated singles) on B3, select DEV[0:500], validate VAL.
+- screen_28 greedy (VAL-positive singles) on B3: nothing (+0.8). B3 saved = FINAL candidate (HOLDOUT +4.1). Trying full layer-1 single-neuron deletion sweep on B3 (DEV[0:500]).
+- Layer-1 full deletion sweep on B3 (screens 29,30): nothing (max +1.0). FINAL SUBMISSION = B3 (saved). 5 down_proj columns, 3200 weights.
+- Session continued: sweeping L2 x2 amplification and L4 deletion on top of B3, DEV[500:900].

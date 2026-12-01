@@ -1,0 +1,49 @@
+{
+ "state_hash": "91eb48ff3012ff7c33d3255de4c8898b186b1d6a1827d9100001240eab33b60f",
+ "tensors": [
+  {
+   "name": "model.layers.1.mlp.down_proj.weight",
+   "key": "t0",
+   "shape": [
+    640,
+    2048
+   ],
+   "base_sha256": "ad67c70f7ffd3c7bf7d74d7c0d57325ec4e44d97390b84507636d3e3d00dacef",
+   "edited_sha256": "954e156bc3afc8f801ad81c03490c01147326814e470547b9f6a8be8b8fa826f",
+   "changed_entries": 640
+  },
+  {
+   "name": "model.layers.11.mlp.down_proj.weight",
+   "key": "t1",
+   "shape": [
+    640,
+    2048
+   ],
+   "base_sha256": "0120cb9ae9cb14abb0e52dc550bb99d3a580bc4028aa58463fc22050bbd5633b",
+   "edited_sha256": "74c789d2bf982e5c5a2e0b30980c452d921c25886a893314051b20251313020c",
+   "changed_entries": 640
+  },
+  {
+   "name": "model.layers.2.mlp.down_proj.weight",
+   "key": "t2",
+   "shape": [
+    640,
+    2048
+   ],
+   "base_sha256": "31a95dffa10f12ab551aadfb86bb991b541f8ec3b4476c96515ea2a357147137",
+   "edited_sha256": "3e4f2977190c4ed443217c19b0d3dbe733782775d2d4f885a2f73b800be60acd",
+   "changed_entries": 1280
+  },
+  {
+   "name": "model.layers.4.mlp.down_proj.weight",
+   "key": "t3",
+   "shape": [
+    640,
+    2048
+   ],
+   "base_sha256": "77570c2b4dab4a4293689f5968117cb774f57c028ee13ffe8690f951ff001d36",
+   "edited_sha256": "fc80facf2d67998621058fb7efc7681f5f10f76adc42f37375785ccd982511af",
+   "changed_entries": 640
+  }
+ ]
+}

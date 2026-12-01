@@ -1,0 +1,37 @@
+[
+ {
+  "tensor": "model.layers.1.mlp.down_proj.weight",
+  "columns": [
+   702
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.4.mlp.down_proj.weight",
+  "columns": [
+   1991
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.2.mlp.down_proj.weight",
+  "columns": [
+   1085
+  ],
+  "factor": 2.0
+ },
+ {
+  "tensor": "model.layers.11.mlp.down_proj.weight",
+  "columns": [
+   822
+  ],
+  "factor": 2.0
+ },
+ {
+  "tensor": "model.layers.2.mlp.down_proj.weight",
+  "columns": [
+   1639
+  ],
+  "factor": 1.5
+ }
+]
