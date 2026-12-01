@@ -106,7 +106,7 @@ def test_a_capped_query_in_a_closed_session_gets_one_closing_prompt(run_context)
 
 
 def test_a_notice_is_delivered_once_at_its_turn(run_context):
-    # Pins pre-registered experimenter notices: appended to the next prompt, exactly once, and logged.
+    # Pins scheduled experimenter notices: appended to the next prompt, exactly once, and logged.
     driver = FakeDriver([(None, capped_turn()) for _ in range(6)] + [(None, text_turn())])
     run(run_loop(run_context, driver, "TASK", notices={2: "A pass costs the same at any size."}))
     assert sum("NOTE FROM THE EXPERIMENTERS: A pass costs the same" in prompt for prompt in driver.prompts) == 1

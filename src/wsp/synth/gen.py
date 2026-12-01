@@ -10,15 +10,13 @@ bare item). Operand display order is random for add/mul (`flipped`); `a`, `b` st
 Splits are drawn jointly per cell so they are disjoint at the problem level; the transfer splits use held-back
 templates (T1) or out-of-range cells (T2).
 
-    python -m wsp.synth.gen pilot --per-cell 50 --seed 0 --out ~/wsp_runs/synth_pilot"""
+`wsp.synth.data` freezes the splits into versioned, checksummed files."""
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import random
-from collections import Counter
 
 from collections.abc import Iterable
 from typing import Any
@@ -29,7 +27,7 @@ OPSYM = {"add": "+", "sub": "-", "mul": "×"}
 COMMUTATIVE = {"add", "mul"}
 WORD_FRAC = 0.25
 # Multiples of 10 as a 2-digit multiplier are nearly trivial and fill the low-carry cells (21% of 2-digit-multiplier
-# items in the first pilot, 10% by chance), so each is kept with probability TEN_KEEP: present but rare.
+# items without this rule, 10% by chance), so each is kept with probability TEN_KEEP: present but rare.
 TEN_KEEP = 0.2
 MUL_BINS = [(0, 0, "0"), (1, 3, "1-3"), (4, 8, "4-8"), (9, 15, "9-15"), (16, 10**9, "16+")]
 
@@ -223,8 +221,8 @@ _CLASSES: list[dict[str, str]] = []
 
 
 def cell_classes() -> dict[str, str]:
-    """{cell name: 'informative' | 'floor' | 'ceiling'} from the unedited model's pilot (cell_classes.json, next to this
-    module)."""
+    """{cell name: 'informative' | 'floor' | 'ceiling'} from the unedited model's scores (cell_classes.json, next to
+    this module)."""
     if not _CLASSES:
         _CLASSES.append(
             json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cell_classes.json")))["classes"]
@@ -332,48 +330,12 @@ def build_splits(seed: int, specs: dict[str, Any]) -> tuple[dict[str, list[Item]
     return splits, report
 
 
-# The approved sizes (user, 2026-11-03; plan 02, 'Sizing proposal'): items per cell, guard = floor + ceiling cells. 25%
-# word problems except T1 (paired bare and word). T1b is the 'natural' scoring mode applied to T1's word items. T3 and
-# T4 are not generated here.
-PROPOSED_SPECS = {
+# Items per cell for each split. Guard cells are those the unedited model solves almost never or almost always. A
+# quarter of each split are word problems, except T1 (held-back templates), where every problem appears bare and as a
+# word item.
+SPLIT_SPECS = {
     "dev": {"n": {"informative": 90, "guard": 20}},
     "heldout": {"n": {"informative": 45, "guard": 20}},
     "transfer_t1": {"n": {"informative": 20}, "paired": True, "templates": "held"},
     "transfer_t2": {"n": {"informative": 40, "guard": 10}, "cells": "t2"},
 }
-
-
-def main() -> None:
-    """Command line: generate the dataset."""
-    parser = argparse.ArgumentParser()
-    parser.add_argument("cmd", choices=["pilot"])
-    parser.add_argument("--per-cell", type=int, default=50)
-    parser.add_argument(
-        "--cells", choices=sorted(CELL_SETS), default="default", help="'t2' = the out-of-range transfer cells"
-    )
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--out", required=True)
-    args = parser.parse_args()
-    splits, report = build_splits(args.seed, {"pilot": {"n": args.per_cell, "cells": args.cells}})
-    out_dir = os.path.expanduser(args.out)
-    os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, "items.jsonl"), "w") as file:
-        for item in splits["pilot"]:
-            file.write(json.dumps(item, ensure_ascii=False) + "\n")
-    json.dump(
-        {"seed": args.seed, "per_cell": args.per_cell, "cell_set": args.cells, "word_frac": WORD_FRAC, "cells": report},
-        open(os.path.join(out_dir, "cells.json"), "w"),
-        indent=1,
-    )
-    format_counts = Counter(i["format"] for i in splits["pilot"])
-    short = [row["cell"] for row in report if row["short"]]
-    print(
-        f"{len(splits['pilot'])} items {dict(format_counts)} in {len(report)} cells; {len(short)} cells smaller than "
-        "requested: "
-        f"{short}"
-    )
-    print("wrote", out_dir)
-
-
-if __name__ == "__main__":
-    main()

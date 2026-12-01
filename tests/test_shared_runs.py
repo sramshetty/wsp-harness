@@ -13,6 +13,7 @@ import pytest
 from wsp import model as wsp_model
 from wsp import shared_runs
 from wsp.harness.kernel.runtime import stnp
+from wsp.harness.state import specs
 from wsp.harness.state.edits import BaseWeights, EditStore
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -63,6 +64,48 @@ def test_a_different_edit_is_reported(exported):
     problems = shared_runs.edit_mismatches(shared_runs.rebuild_edit(spec, model_dir), manifest, model_dir)
     assert f"{TENSOR}: the edited weights do not match" in problems
     assert "the state hash does not match" in problems
+
+
+# Pins: factor lists become one piece per tensor, selector and factor, and rebuild the same edit.
+def test_factor_lists_become_a_spec_of_the_same_edit(exported):
+    model_dir, _, manifest, _ = exported
+    spec = shared_runs.spec_from_factors({TENSOR: [[3, 2], [1, 0]]}, {})
+    assert spec == [
+        {"tensor": TENSOR, "columns": [1], "factor": 0.0},
+        {"tensor": TENSOR, "columns": [3], "factor": 2.0},
+    ]
+    assert shared_runs.edit_mismatches(shared_runs.rebuild_edit(spec, model_dir), manifest, model_dir) == []
+
+
+# Pins: single entries are grouped by factor and their positions sorted.
+def test_entry_factors_become_entry_pieces():
+    spec = shared_runs.spec_from_factors({}, {TENSOR: [[7, -0.5], [2, -0.5], [4, 0.5]]})
+    assert spec == [
+        {"tensor": TENSOR, "entries": [2, 7], "factor": -0.5},
+        {"tensor": TENSOR, "entries": [4], "factor": 0.5},
+    ]
+
+
+# Pins: factor 0 leaves -0.0 at a negative weight, while "set_to" stores +0.0.
+def test_set_to_zero_stores_positive_zero(tmp_path):
+    stnp.save_bf16(str(tmp_path / shared_runs.WEIGHTS_FILE), {TENSOR: np.array([[-1.0, 2.0]], np.float32)})
+    by_factor = shared_runs.rebuild_edit([{"tensor": TENSOR, "entries": [0, 1], "factor": 0}], str(tmp_path))
+    by_value = shared_runs.rebuild_edit(shared_runs.zeroing_spec({TENSOR: [1, 0]}), str(tmp_path))
+    assert by_factor[TENSOR].tolist() == [[0x8000, 0]] and by_value[TENSOR].tolist() == [[0, 0]]
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        {"tensor": TENSOR, "entries": [0], "set_to": 1},
+        {"tensor": TENSOR, "columns": [0], "set_to": 0},
+        {"tensor": TENSOR, "entries": [99], "set_to": 0},
+    ],
+)
+# Pins: "set_to" takes only entries inside the tensor and only the value zero.
+def test_a_malformed_set_to_piece_is_refused(tiny_model, piece):
+    with pytest.raises(specs.SpecError):
+        shared_runs.rebuild_edit([piece], tiny_model[0])
 
 
 # Pins: an edit of other tensors than the manifest's is reported.
@@ -148,6 +191,8 @@ def test_published_runs_hold_nothing_private():
 # Pins: a published prompt and community maps are the bytes the run recorded.
 def test_published_inputs_match_their_hashes(run):
     config = load_json(os.path.join(run, "inputs", "config.json"))
+    if "prompt_sha256" not in config:
+        pytest.skip("a scripted edit has no prompt or maps")
     with open(os.path.join(run, "inputs", "prompt.txt"), "rb") as file:
         assert hashlib.sha256(file.read()).hexdigest() == config["prompt_sha256"]
     maps = config["settings"].get("community_maps")

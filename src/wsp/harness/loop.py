@@ -3,7 +3,7 @@
 The inner cycle (model reply, tool call, tool result, repeat) belongs to the driver's SDK. A query ends when the model
 replies without a tool call; that reply is the final choice and report, and it ends the run. The other way a run ends
 is that the session closes: the model-call budget is spent or the turn cap is reached, after which every tool is
-refused (`RunContext.closed_reason`) and one closing prompt asks for the reply. The loop also delivers pre-registered
+refused (`RunContext.closed_reason`) and one closing prompt asks for the reply. The loop also delivers scheduled
 experimenter notices, can restart the conversation with a handoff (the agent's notes and its edit state) and, in a
 time-limited run, can answer a final reply sent with much time left by asking the agent to keep improving."""
 
@@ -39,7 +39,7 @@ KEEP_GOING_SHARE = 0.25  # a final reply is answered with KEEP_GOING only while 
 
 
 def handoff_message(task_prompt: str, context: RunContext) -> str:
-    """The first prompt of a fresh conversation after a handoff: the task, the agent's notebook and its edit state."""
+    """The first prompt of a fresh conversation after a handoff: the task, the agent's notes and its edit state."""
     notes_path = os.path.join(context.dir, "work", "notes.md")
     notes = open(notes_path).read()[-12000:] if os.path.exists(notes_path) else "(no notes yet)"
     return (
@@ -71,7 +71,7 @@ async def run_loop(
         first_prompt: the task prompt.
         handoff_after: restart the conversation (with notes and edit state) every this many assistant turns, or never.
         max_turns: close the session after this many assistant turns in all (checked between queries).
-        notices: {assistant_turn_number: text}, experimenter messages added to the next prompt once (pre-registered,
+        notices: {assistant_turn_number: text}, experimenter messages added to the next prompt once (scheduled,
             logged).
         time_limit: close the session this many seconds after the run starts (every tool is refused from then on).
         keep_going: with a time limit, answer up to this many final replies sent while more than a quarter of the time

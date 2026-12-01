@@ -1,4 +1,4 @@
-"""Model loading, pinned so every run uses the same weights as the authors. Notebooks call these; they hold no logic."""
+"""Model loading, pinned so every run uses the same weights as the authors."""
 
 from __future__ import annotations
 

@@ -1,12 +1,13 @@
 """Check a published run under `runs/`, and optionally score its edit again. No agent and no API key.
 
-Always (CPU is enough): the prompt matches its recorded hash; the data package the agent saw, rebuilt from the frozen
-data and the published community maps, matches the recorded hash of every file; and the sparse edit spec rebuilds the
-final edit bit for bit. With `--evaluate` (a GPU): the rebuilt edit is scored as the run's own evaluation did and the
-exact-match gains are compared with the published ones. Needs `scripts/replicate_data.py` to have been run once.
+Always (CPU is enough): the sparse edit spec rebuilds the run's final edit bit for bit and the arithmetic data is the
+data the run used; for an agent run also, the prompt matches its recorded hash and the data package the agent saw,
+rebuilt from that data and the published community maps, matches the recorded hash of every file. With `--evaluate` (a
+GPU): the rebuilt edit is scored as the run's own evaluation did and the exact-match gains are compared with the
+published ones. Needs `scripts/replicate_data.py` to have been run once.
 
     uv run --no-sync python scripts/verify_run.py runs/opus-5.5-no-recipe
-    uv run --no-sync python scripts/verify_run.py runs/opus-5.5-no-recipe --evaluate --out /tmp/rescored.json
+    uv run --no-sync python scripts/verify_run.py runs/weight-scaling --evaluate --out /tmp/rescored.json
     uv run --no-sync python scripts/verify_run.py runs/opus-5.5-no-recipe --evaluate \\
         --drop model.layers.1.mlp.down_proj.weight
 """
@@ -37,14 +38,28 @@ def check_prompt(run, config):
     return [] if digest == config["prompt_sha256"] else ["the prompt does not match its recorded hash"]
 
 
-def check_data_package(run, config, data_dir):
-    """Rebuild the agent's data package in `data_dir` and compare each file with the run's record."""
-    recorded = load_json(os.path.join(run, "inputs", "data_manifest.json"))
+def check_data(config):
+    """The frozen splits here are the ones the run recorded."""
+    here = synth_data.manifest(config["data_version"])["files"]
+    return [
+        f"the {split} split differs from the run's"
+        for split, entry in config["data_manifest"].items()
+        if here.get(split, {}).get("sha256") != entry["sha256"]
+    ]
+
+
+def build_data_package(config, data_dir):
+    """Write the run's data package (and, for an agent given them, the community maps) to `data_dir`."""
     settings = config["settings"]
     n_problems = settings["n_problems"] or None
     datapkg.build(data_dir, n_problems=n_problems, seed=0, tokenizer=wsp_model.load_tokenizer())
     if settings.get("community_maps"):
         datapkg.add_maps(data_dir, os.path.join(ROOT, settings["community_maps"]))
+
+
+def check_data_package(run, data_dir):
+    """Compare each file of the rebuilt data package with the agent run's record."""
+    recorded = load_json(os.path.join(run, "inputs", "data_manifest.json"))
     return [
         f"{name} differs from the file the agent saw"
         for name, digest in recorded["files"].items()
@@ -112,11 +127,12 @@ def main():
     model_dir = wsp_model.ensure_model()
     with tempfile.TemporaryDirectory() as data_dir:
         edit = shared_runs.rebuild_edit(spec, model_dir)
-        checks = {
-            "prompt": check_prompt(run, config),
-            "data package and community maps": check_data_package(run, config, data_dir),
-            "final edit": shared_runs.edit_mismatches(edit, manifest, model_dir),
-        }
+        build_data_package(config, data_dir)
+        checks = {"arithmetic data": check_data(config)}
+        if "prompt_sha256" in config:  # an agent run
+            checks["prompt"] = check_prompt(run, config)
+            checks["data package and community maps"] = check_data_package(run, data_dir)
+        checks["final edit"] = shared_runs.edit_mismatches(edit, manifest, model_dir)
         for name, problems in checks.items():
             print(f"{name}: {'matches the run' if not problems else 'MISMATCH'}")
             for problem in problems:

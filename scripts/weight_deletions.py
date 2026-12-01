@@ -9,9 +9,8 @@ Offline; dev only (held-out is not read). Same per-operation selection / validat
   2. First-order score of every MLP weight w (gate and up rows: what a neuron reads; down columns: what it writes):
      -w * dJ/dw, the predicted change of J when w is zeroed. dJ/dW is built from activation gradients and inputs
      (sum over tokens of dJ/d(output) x input); no weight is ever updated from it.
-  3. Candidate sets (arms): `community` (the neurons of a community stack, default greedy-9), `feeders` (the top
-     `--n-feeders` feeders of that stack from `error_neurons.py`), `community+feeders`, `pool` (all neurons of the
-     stacking pool), `global` (every neuron), and `random` (random weights of the community set, no scores).
+  3. Candidate sets (arms): `community` (the neurons of a community stack, default greedy-9), `pool` (all neurons of
+     the stacking pool), `global` (every neuron), and `random` (random weights of the community set, no scores).
   4. Two ways to pick the k weights of an arm:
        - `first`: the k best first-order scores (optionally at most `--per-neuron-cap` per neuron);
        - `measured`: the `--n-measured` best first-order candidates are each deleted alone and J is measured on a
@@ -23,7 +22,7 @@ Offline; dev only (held-out is not read). Same per-operation selection / validat
 
 Usage:
     uv run --no-sync python scripts/weight_deletions.py --stack-dir ~/wsp_runs/community_stack/all_ops \\
-        --screen-dir ~/wsp_runs/community_edits/mul --neurons ~/wsp_runs/error_neurons/v1/neurons.json \\
+        --screen-dir ~/wsp_runs/community_edits/mul \\
         --out-dir ~/wsp_runs/weight_deletions/v2
 """
 
@@ -45,18 +44,14 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--stack-dir", required=True, help="output folder of community_stack.py (all operations)")
     parser.add_argument("--screen-dir", required=True, help="output folder of community_edits.py (for the pool)")
-    parser.add_argument("--neurons", default=None, help="neurons.json of error_neurons.py (for the feeders)")
     parser.add_argument("--stack", default="greedy-9", help="the community stack whose neurons form the community set")
     parser.add_argument("--base-stack", default=None, help="apply this stack's scalings first and search on top")
     parser.add_argument("--out-dir", required=True, help="folder for the results (outside the repo)")
     parser.add_argument("--ops", nargs="+", default=["add", "sub", "mul"], help="operations of the objective")
-    parser.add_argument(
-        "--arms", nargs="+", default=["community", "feeders", "community+feeders", "pool", "global", "random"]
-    )
+    parser.add_argument("--arms", nargs="+", default=["community", "pool", "global", "random"])
     parser.add_argument("--kinds", nargs="+", default=["reads", "writes"], choices=list(attribution.KINDS))
     parser.add_argument("--modes", nargs="+", default=["first", "measured"], choices=["first", "measured"])
     parser.add_argument("--ks", type=int, nargs="+", default=[4, 8, 16, 32, 64, 128], help="weights deleted")
-    parser.add_argument("--n-feeders", type=int, default=50, help="feeders taken from neurons.json")
     parser.add_argument("--per-neuron-cap", type=int, default=0, help="most deletions per neuron (0 = no cap)")
     parser.add_argument("--n-measured", type=int, default=128, help="candidates measured one by one")
     parser.add_argument("--measure-problems", type=int, default=200, help="selection problems per operation measured")
@@ -114,20 +109,14 @@ def main() -> None:
             for text in candidates[entry["row"]["candidate"]]["members"]
         }
     )
-    feeders: list[int] = []
-    if args.neurons:
-        listed = json.load(open(os.path.expanduser(args.neurons)))["feeders"][: args.n_feeders]
-        feeders = sorted(community_map.parse_label(text, width) for text in listed)
     sets: dict[str, list[int] | None] = {
         "community": community,
-        "feeders": feeders,
-        "community+feeders": sorted(set(community) | set(feeders)),
         "pool": pool,
         "global": None,
         "random": community,
     }
     report(
-        f"objective ops {args.ops}; community {args.stack} ({len(community)} neurons), feeders {len(feeders)}, pool "
+        f"objective ops {args.ops}; community {args.stack} ({len(community)} neurons), pool "
         f"{len(pool)}; arms {args.arms}; kinds {args.kinds}; modes {args.modes}; ks {args.ks}; per-neuron cap "
         f"{args.per_neuron_cap}; base stack {args.base_stack}; objective {args.objective} (clip {args.margin_clip:g})"
     )

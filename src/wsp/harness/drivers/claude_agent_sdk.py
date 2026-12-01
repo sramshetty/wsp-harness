@@ -1,7 +1,7 @@
 """The Claude Agent SDK driver: the SDK runs the model <-> tool cycle; this module wraps the run's tools
 for it, locks it down, and turns its messages into events. The SDK is imported lazily.
 
-Guarantees, each covered by a test or a Run 0 check:
+Guarantees, each covered by a test or a red-team run:
 - the model's tools are exactly the run's registered tools, as MCP tools (`tools=[]`, `strict_mcp_config`, `dontAsk`,
   no settings, skills or slash commands, a neutral system prompt);
 - a PreToolUse hook denies and logs any other tool name;

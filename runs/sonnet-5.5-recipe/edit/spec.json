@@ -1,0 +1,103 @@
+[
+ {
+  "tensor": "model.layers.4.mlp.down_proj.weight",
+  "columns": [
+   25,
+   483,
+   593
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.14.mlp.down_proj.weight",
+  "columns": [
+   322
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.16.mlp.down_proj.weight",
+  "columns": [
+   1469
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.15.mlp.down_proj.weight",
+  "columns": [
+   987
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.16.mlp.down_proj.weight",
+  "columns": [
+   1255,
+   1496
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.8.mlp.down_proj.weight",
+  "columns": [
+   1630
+  ],
+  "factor": 2.0
+ },
+ {
+  "tensor": "model.layers.12.mlp.down_proj.weight",
+  "columns": [
+   744
+  ],
+  "factor": 2.0
+ },
+ {
+  "tensor": "model.layers.14.mlp.down_proj.weight",
+  "columns": [
+   1410
+  ],
+  "factor": 2.0
+ },
+ {
+  "tensor": "model.layers.4.mlp.gate_proj.weight",
+  "entries": [
+   573358
+  ],
+  "factor": 0
+ },
+ {
+  "tensor": "model.layers.2.mlp.down_proj.weight",
+  "entries": [
+   782323
+  ],
+  "factor": 0
+ },
+ {
+  "tensor": "model.layers.1.mlp.down_proj.weight",
+  "entries": [
+   1309374
+  ],
+  "factor": 0
+ },
+ {
+  "tensor": "model.layers.13.mlp.down_proj.weight",
+  "entries": [
+   55177
+  ],
+  "factor": 0
+ },
+ {
+  "tensor": "model.layers.1.mlp.down_proj.weight",
+  "entries": [
+   264894
+  ],
+  "factor": 0
+ },
+ {
+  "tensor": "model.layers.7.mlp.up_proj.weight",
+  "entries": [
+   522967
+  ],
+  "factor": 0
+ }
+]

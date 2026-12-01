@@ -1,0 +1,117 @@
+[
+ {
+  "tensor": "model.layers.1.mlp.down_proj.weight",
+  "columns": [
+   132,
+   1987
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.1.mlp.down_proj.weight",
+  "columns": [
+   161
+  ],
+  "factor": 2.0
+ },
+ {
+  "tensor": "model.layers.10.mlp.down_proj.weight",
+  "columns": [
+   1535,
+   1872
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.12.mlp.down_proj.weight",
+  "columns": [
+   1493
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.15.mlp.down_proj.weight",
+  "columns": [
+   194,
+   605
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.16.mlp.down_proj.weight",
+  "columns": [
+   605
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.2.mlp.down_proj.weight",
+  "columns": [
+   1148
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.3.mlp.down_proj.weight",
+  "columns": [
+   479
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.4.mlp.down_proj.weight",
+  "columns": [
+   687,
+   799,
+   1991
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.5.mlp.down_proj.weight",
+  "columns": [
+   205,
+   651,
+   1605
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.5.mlp.down_proj.weight",
+  "columns": [
+   903
+  ],
+  "factor": 1.5
+ },
+ {
+  "tensor": "model.layers.6.mlp.down_proj.weight",
+  "columns": [
+   500,
+   633,
+   796
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.7.mlp.down_proj.weight",
+  "columns": [
+   476,
+   1892
+  ],
+  "factor": 0.0
+ },
+ {
+  "tensor": "model.layers.8.mlp.down_proj.weight",
+  "columns": [
+   263
+  ],
+  "factor": 2.0
+ },
+ {
+  "tensor": "model.layers.9.mlp.down_proj.weight",
+  "columns": [
+   713
+  ],
+  "factor": 1.5
+ }
+]

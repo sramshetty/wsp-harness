@@ -8,8 +8,8 @@ gen: greedy exact match (HF or vLLM). tf: teacher-forced log-probs of the correc
 Prompt modes:
   prefill (default)  the reply is prefilled with "x op y = " and the model supplies the digits, so the score measures
                      arithmetic rather than reply format (plain "answer with just the number" gets 0.3% exact).
-  natural            the MATH-500 prompt with nothing prefilled; generation only (T1b); lenient = last integer.
-  instruction        "Answer with just the number."; kept for reference, not a yardstick.
+  natural            the MATH-500 prompt with nothing prefilled; generation only; lenient = last integer.
+  instruction        "Answer with just the number."; the model rarely follows it, so it is not used for reported scores.
 Digits are single tokens and the prefill ends in a lone space token, so answer digit k is predicted at position
 len(prompt) - 1 + k. `double_bos=True` (default) feeds [bos, bos, ...] as vLLM does with the authors' string prompts.
 Exact match: strict = the first number of the reply, lenient = the last integer. Teacher-forced record per item:

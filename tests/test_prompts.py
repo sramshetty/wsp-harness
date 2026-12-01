@@ -46,5 +46,5 @@ def test_the_task_prompts_say_the_goal_and_how_to_evaluate_a_candidate(name):
 
 
 def test_only_the_repair_prompt_says_the_model_is_damaged():
-    # Pins: the told variant is the only one that mentions damage, so the two L4 runs differ only in that.
+    # Pins: the told variant is the only one that mentions damage, so the two repair runs differ only in that.
     assert "damaged" in read("repair.md") and "damaged" not in read("task.md")

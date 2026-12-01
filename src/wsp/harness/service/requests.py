@@ -1,7 +1,7 @@
 """The forward-pass service interface: strict request validation (the authors' two request types and caps, plus our
 prompt-probing policy: free-text probing only for log-prob and activation passes) and a feedback-form filter.
 
-Level 2 is enforced by the schema: `generate` takes dev item ids and no prompt field, so generation always uses the
+The schema enforces it: `generate` takes dev item ids and no prompt field, so generation always uses the
 fixed evaluation prompts; `teacher_forced` takes arbitrary raw texts. `score` (ours) takes dev item ids and returns the
 log-probability of each correct answer digit on the evaluation prompt, computed as the evaluator computes it. Unknown
 fields are refused, never ignored."""

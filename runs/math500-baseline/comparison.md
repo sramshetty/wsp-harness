@@ -12,14 +12,6 @@
 | mean_tokens        | 1564.7155 | 1450.6512 | 1685.2862 | 1631.6700 | True                |
 | no_answer_finished |    0.3815 |    0.3500 |    0.4125 |    0.3925 | True                |
 
-## Acceptance checks (2-4; check 1 is tests/test_grading.py)
-
-- [x] lenient 95% CI contains the authors' 6.8%
-- [x] strict 95% CI contains the authors' 2.75%
-- [x] cut share within 3 points of 8.5%
-- [x] mean tokens within 15% of 1,632
-- [x] run outputs saved
-
 ## Per problem (strict, solves out of 4)
 
 Pearson 0.4391, Spearman 0.3582 between our and their solve rates.

@@ -1,13 +1,12 @@
-"""Stage 4: check a graded run and compare it with the authors' unedited reference.
+"""Check a graded MATH-500 run and compare it with the authors' unedited reference.
 
     python -m wsp.compare --run DIR [--out comparison.md]
 
 Grades DIR's saved samples again against the pinned dataset and fails if anything differs from the saved results; then
-compares with the authors' results when their repository is cloned next to this one. Also used by the notebook, which
-holds no logic. Reads `samples.jsonl.gz` (from wsp.evaluate) and the authors' saved results.
+compares with the authors' results when their repository is cloned next to this one.
 
-Bootstrap intervals resample PROBLEMS (all samples of a problem stay together).
-The authors saved per-problem results with STRICT grading only, so per-problem and by-level comparisons are strict.
+Bootstrap intervals resample PROBLEMS (all samples of a problem stay together). The authors saved per-problem results
+with STRICT grading only, so per-problem and by-level comparisons are strict.
 """
 
 from __future__ import annotations
@@ -111,20 +110,6 @@ def aggregate_table(df: pd.DataFrame, ref_agg: Json) -> pd.DataFrame:
             }
         )
     return pd.DataFrame(rows).set_index("metric")
-
-
-def acceptance(table: pd.DataFrame, run_dir: str) -> list[tuple[str, bool]]:
-    """The plan's acceptance checks 2-4 (check 1, the grading test, is `pytest tests/test_grading.py`)."""
-    table_copy = table
-    run_path = pathlib.Path(run_dir).expanduser()
-    files = ["samples.jsonl.gz", "run.json", "scores.json", "math500_per_problem.json"]
-    return [
-        ("lenient 95% CI contains the authors' 6.8%", bool(table_copy.loc["acc_lenient", "authors_in_ci"])),
-        ("strict 95% CI contains the authors' 2.75%", bool(table_copy.loc["acc_strict", "authors_in_ci"])),
-        ("cut share within 3 points of 8.5%", abs(table_copy.loc["cut_share", "ours"] - 0.085) <= 0.03),
-        ("mean tokens within 15% of 1,632", abs(table_copy.loc["mean_tokens", "ours"] / 1631.67 - 1) <= 0.15),
-        ("run outputs saved", all((run_path / file_name).exists() for file_name in files)),
-    ]
 
 
 SPLITS = [((0, 1), (2, 3)), ((0, 2), (1, 3)), ((0, 3), (1, 2))]
@@ -253,7 +238,6 @@ def by_group(df: pd.DataFrame, ref_pp: pd.DataFrame, meta: Json, group_key: str)
 
 def comparison_md(
     table: pd.DataFrame,
-    checks: list[tuple[str, bool]],
     per_problem_table: Json,
     level: pd.DataFrame,
     subject: pd.DataFrame,
@@ -263,7 +247,6 @@ def comparison_md(
 
     Args:
         table: aggregate metrics (see `aggregate_table`).
-        checks: (description, passed) pairs.
         per_problem_table: per-problem agreement statistics.
         level: accuracy by MATH level.
         subject: accuracy by MATH subject.
@@ -275,9 +258,7 @@ def comparison_md(
         "95% intervals are bootstrap over problems (all samples of a problem stay together).\n",
         "## Aggregates\n",
         table.rename(columns={"authors_in_ci": "authors in our CI"}).to_markdown(floatfmt=".4f"),
-        "\n## Acceptance checks (2-4; check 1 is tests/test_grading.py)\n",
     ]
-    markdown += [f"- [{'x' if passed else ' '}] {name}" for name, passed in checks]
     split = per_problem_table["split"]
     markdown += [
         "\n## Per problem (strict, solves out of 4)\n",
@@ -340,7 +321,6 @@ def main() -> None:
         meta = data.load_math500_meta()
         report = comparison_md(
             table,
-            acceptance(table, run_dir),
             per_problem(samples, reference),
             by_group(samples, reference, meta, "level"),
             by_group(samples, reference, meta, "subject"),

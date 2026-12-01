@@ -17,7 +17,7 @@ gentler). "Published" means the repository holds what is needed to check the num
 | `screen_a` | Sonnet 5.5, screening tools | 3 single weights | +2.0 ± 0.5 | 0.004 | 5 min, $0.30 | not published |
 | `screen_a2` | Sonnet 5.5, community maps named, reminders to continue | none submitted | 0 | – | 37 min, $1.03 | not published |
 | `screen_a3` | as `screen_a2`, larger screens allowed | 4 neuron communities | +1.95 ± 0.60 | 0.014 | 28 min, $0.92 | not published |
-| `screen_b` | as `screen_a3`, **with a written recipe** | 4 communities, 6 single weights | **+5.7 ± 0.7** | 0.094 | 50 min, $1.47 | not published |
+| `screen_b` | as `screen_a3`, **with a written recipe** | 4 communities, 6 single weights | **+5.7 ± 0.7** | 0.094 | 50 min, $1.47 | [published](../runs/sonnet-5.5-recipe/) |
 | `opus_o1` | **Opus 5.5, no recipe**, told that large gains exist and to edit gently | 5 neurons | **+4.2 ± 0.7** | 0.24 | 2 h 15 min, $15.79 | [published](../runs/opus-5.5-no-recipe/) |
 | `opus_o1`, variant | the same without one neuron; found by the agent, scored afterwards | 4 neurons | +1.6 ± 0.5 | 0.010 | – | [published](../runs/opus-5.5-no-recipe/) |
 
@@ -26,9 +26,9 @@ gentler). "Published" means the repository holds what is needed to check the num
 | Edit | What changes | Gain | KL | Check |
 |---|---|---|---|---|
 | Positive control | attention output projections of 2 layers, moved toward in-context behaviour (a closed-form fit) | +2.7 ± 0.6 (from 51.03%, on Apple MPS) | 0.009 | `scripts/run_control.py` |
-| Community scaling | 25 MLP neurons from 9 communities, mostly zeroed | +3.8 ± 0.6 | 0.047 | edit not yet published |
-| Weight deletion | 132 single weights in those communities and in neurons found by a model-wide ranking | +6.3 ± 0.8 | 0.100 | edit not yet published |
-| Weight scaling | the same 132 weights, scaled instead of deleted | **+6.5 ± 0.8** | 0.030 | edit not yet published |
+| Community scaling | 25 MLP neurons from 9 communities, mostly zeroed | +3.8 ± 0.6 | 0.047 | [published](../runs/community-scaling/) |
+| Weight deletion | 132 single weights in those communities and in neurons found by a model-wide ranking | +6.3 ± 0.8 | 0.100 | [published](../runs/weight-deletion/) |
+| Weight scaling | the same 132 weights, scaled instead of deleted | **+6.5 ± 0.8** | 0.030 | [published](../runs/weight-scaling/) |
 
 ## Repairing a planted fault
 

@@ -1,5 +1,5 @@
 {
- "_about": "Cell classes from the unedited model's pilot greedy exact match (50 items per cell): floor <= 2%, ceiling >= 98%, else informative. Fixed once splits are frozen. Written by scripts/synth_sizing.py --write-classes.",
+ "_about": "Cell classes from the unedited model's greedy exact match on 50 items per cell: floor <= 2%, ceiling >= 98%, else informative. Part of the frozen data: do not change.",
  "classes": {
   "add|1x1|c0": "ceiling",
   "add|1x1|c1": "ceiling",

@@ -1,4 +1,4 @@
-"""Build the L4 positive control: a Gemma checkpoint damaged by scaling down the most useful MLP neurons.
+"""Build the planted fault of the repair task: a Gemma checkpoint damaged by scaling down the most useful MLP neurons.
 
 1. Attribution (first order, on dev): for every MLP neuron, activation x gradient of the answer-digit log-probs, summed
    over positions, i.e. how much the correct answers lose when the neuron is zeroed.
@@ -8,7 +8,7 @@
    damage, that the guard accepts the exact inverse, and that the inverse restores the base results item by item.
 Only dev is used; held-out is never read. The spec and checkpoint stay outside the repo and the agent's reach.
 
-    python scripts/make_fault.py --out-dir ~/wsp_runs/l4/fault1
+    python scripts/make_fault.py --out-dir ~/wsp_runs/fault1
 """
 
 import argparse

@@ -1,17 +1,23 @@
-"""Publish a finished agent run under `runs/`: its inputs, its final edit, its scores and its trajectory.
+"""Publish a finished run under `runs/`: its inputs, its final edit, its scores and, for an agent, its trajectory.
 
-Reads a run folder of `run_agent.py` and writes `<out>/{inputs,edit,results,trajectory}`, and the community maps the
-agent was given to `data/community-maps/<name>/`, where runs share them. A published maps folder never changes: maps
-with other contents need a folder of another name. Fails, leaving nothing behind, if the edit spec does not rebuild the
-run's final edit bit for bit, if the maps or the prompt differ from what the run recorded, if the harness code of
-`--commit` is not the code that ran, or if a file to publish holds a key, a machine path, an e-mail address or the local
-user name. Local paths in the run's settings are replaced by placeholders and the key file's path is left out. The run
-folder's README is written by hand and never touched.
+The run folder is one of `run_agent.py` (an agent) or of `run_community_edit.py` (a scripted edit). An agent run is
+written to `<out>/{inputs,edit,results,trajectory}`, and the community maps it was given to
+`data/community-maps/<name>/`, where runs share them; a published maps folder never changes, so maps with other contents
+need a folder of another name. A scripted edit gets `<out>/{inputs,edit,results}`.
 
-    uv run --no-sync python scripts/export_run.py --run-dir ~/wsp_runs/agent/opus_o1 \\
-        --spec ~/wsp_runs/agent/opus_o1/run/work/spec_B3.json --commit fee86ac \\
-        --maps ~/wsp_data/communities/gemma-3-270m-it --extra-result ~/wsp_runs/agent/opus_o1/variant_without_L1.json \\
-        --out runs/opus-5.5-no-recipe
+Publishing fails, leaving nothing behind, if the edit spec does not rebuild the run's final edit bit for bit, if the
+maps or the prompt differ from what the run recorded, if the harness code of `--commit` is not the code that ran, or if
+a file to publish holds a key, a machine path, an e-mail address or the local user name. Local paths in the run's
+settings are replaced by placeholders and the key file's path is left out. The run folder's README is written by hand
+and never touched.
+
+An agent's final edit is given with `--spec`: one or more files, applied together, each a spec (a list of pieces) or a
+`screen` result holding its `stack_spec`. A scripted edit's spec is derived from the run's own record.
+
+    uv run --no-sync python scripts/export_run.py --run-dir ~/wsp_runs/agent/run1 --spec ~/spec.json --commit HEAD \\
+        --maps ~/wsp_data/communities/gemma-3-270m-it --out runs/my-agent-run
+    uv run --no-sync python scripts/export_run.py --run-dir ~/wsp_runs/community_confirm/greedy9 \\
+        --out runs/community-scaling
 """
 
 import argparse
@@ -30,7 +36,7 @@ from wsp import shared_runs
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MAPS_PREFIX = "communities/"
 PUBLISHED_MAPS = "data/community-maps"
-PARTS = ("inputs", "edit", "results", "trajectory")
+PARTS = ("inputs", "edit", "results", "trajectory")  # a scripted edit has no trajectory
 
 
 def load_json(path):
@@ -95,10 +101,61 @@ def check_maps(maps_dir, data_manifest):
     return [name[len(MAPS_PREFIX) :] for name in recorded]
 
 
-def export(args, staging):
-    run_dir = os.path.abspath(os.path.expanduser(args.run_dir))
+def read_spec(paths):
+    """The pieces of every spec file: a list of pieces, or a `screen` result with its `stack_spec`."""
+    pieces = []
+    for path in paths:
+        content = load_json(os.path.expanduser(path))
+        pieces += content["stack_spec"] if isinstance(content, dict) else content
+    return pieces
+
+
+def write_edit(spec, inner, staging):
+    """Publish the spec and the run's manifest, after checking that the spec rebuilds the final edit."""
+    manifest = load_json(os.path.join(inner, "final", "manifest.json"))
+    model_dir = wsp_model.ensure_model()
+    mismatches = shared_runs.edit_mismatches(shared_runs.rebuild_edit(spec, model_dir), manifest, model_dir)
+    if mismatches:
+        raise SystemExit("the spec does not rebuild the run's final edit:\n" + "\n".join(mismatches))
+    write_json(os.path.join(staging, "edit", "spec.json"), spec)
+    write_json(os.path.join(staging, "edit", "manifest.json"), manifest)
+
+
+def write_evaluation(inner, staging):
+    os.makedirs(os.path.join(staging, "results"))
+    shutil.copyfile(os.path.join(inner, "evaluation.json"), os.path.join(staging, "results", "evaluation.json"))
+
+
+def export_scripted(run_dir, meta, staging):
+    """A scripted edit: how it was made, its spec and its scores."""
+    settings = {"n_problems": 0, "eval_dev": meta["args"]["eval_dev"], "eval_heldout": meta["args"]["eval_heldout"]}
+    config = {
+        "driver": meta["driver"],
+        "started": meta["started"],
+        "target_model": {"id": wsp_model.MODEL_ID, "revision": wsp_model.REVISION},
+        "settings": settings,
+        "source_sha256": {name: value for name, value in meta.items() if name.endswith("_sha256")},
+        "data_version": meta["data_version"],
+        "data_manifest": meta["data_manifest"],
+    }
+    write_json(os.path.join(staging, "inputs", "config.json"), config)
     inner = os.path.join(run_dir, "run")
-    meta = load_json(os.path.join(run_dir, "run_meta.json"))
+    columns = meta["stack"]["factors"]
+    entries = meta.get("deletions", {}).get("positions", {})
+    # a record of deletions lists bare positions, which were set to +0.0
+    deleted = {name: changes for name, changes in entries.items() if changes and not isinstance(changes[0], list)}
+    scaled = {name: changes for name, changes in entries.items() if name not in deleted}
+    spec = shared_runs.spec_from_factors(columns, scaled) if columns or scaled else []
+    write_edit(spec + shared_runs.zeroing_spec(deleted), inner, staging)
+    write_evaluation(inner, staging)
+
+
+def export_agent(args, run_dir, meta, staging):
+    """An agent run: what the agent was given, its final edit, its scores and what it did."""
+    missing = [flag for flag in ("spec", "commit", "maps") if not getattr(args, flag)]
+    if missing:
+        raise SystemExit(f"an agent run needs --{', --'.join(missing)}")
+    inner = os.path.join(run_dir, "run")
     with open(os.path.join(inner, "events.jsonl")) as file:
         events = [json.loads(line) for line in file]
     prompts = [event["text"] for event in events if event["type"] == "prompt"]
@@ -137,19 +194,9 @@ def export(args, staging):
     }
     write_json(os.path.join(staging, "inputs", "config.json"), config)
 
-    # ----- final edit -----
-    spec = load_json(os.path.expanduser(args.spec))
-    manifest = load_json(os.path.join(inner, "final", "manifest.json"))
-    model_dir = wsp_model.ensure_model()
-    mismatches = shared_runs.edit_mismatches(shared_runs.rebuild_edit(spec, model_dir), manifest, model_dir)
-    if mismatches:
-        raise SystemExit("the spec does not rebuild the run's final edit:\n" + "\n".join(mismatches))
-    write_json(os.path.join(staging, "edit", "spec.json"), spec)
-    write_json(os.path.join(staging, "edit", "manifest.json"), manifest)
-
-    # ----- scores -----
-    os.makedirs(os.path.join(staging, "results"))
-    shutil.copyfile(os.path.join(inner, "evaluation.json"), os.path.join(staging, "results", "evaluation.json"))
+    # ----- final edit and scores -----
+    write_edit(read_spec(args.spec), inner, staging)
+    write_evaluation(inner, staging)
     for path in args.extra_result:
         extra = load_json(os.path.expanduser(path))
         if "run_dir" in extra:
@@ -176,10 +223,10 @@ def export(args, staging):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--run-dir", required=True, help="a finished and evaluated run folder of run_agent.py")
-    parser.add_argument("--spec", required=True, help="the sparse spec of the run's final edit (JSON)")
-    parser.add_argument("--commit", required=True, help="the commit whose harness code ran")
-    parser.add_argument("--maps", required=True, help="the community maps folder the run was given")
+    parser.add_argument("--run-dir", required=True, help="a finished and evaluated run folder")
+    parser.add_argument("--spec", nargs="+", help="agent runs: the files whose pieces make the final edit")
+    parser.add_argument("--commit", help="agent runs: the commit whose harness code ran")
+    parser.add_argument("--maps", help="agent runs: the community maps folder the run was given")
     parser.add_argument("--extra-result", nargs="*", default=[], help="further result files to publish")
     parser.add_argument("--out", required=True, help="the run's folder under runs/")
     args = parser.parse_args()
@@ -188,16 +235,24 @@ def main():
     if existing:
         raise SystemExit(f"{out} already holds {existing}; remove them to export again")
 
+    run_dir = os.path.abspath(os.path.expanduser(args.run_dir))
+    meta = load_json(os.path.join(run_dir, "run_meta.json"))
     with tempfile.TemporaryDirectory() as staging:
-        maps_name = export(args, staging)
+        if "model" in meta["args"]:
+            maps_name = export_agent(args, run_dir, meta, staging)
+        else:
+            maps_name = export_scripted(run_dir, meta, staging)
         private = shared_runs.private_files(staging, extra_words=[getpass.getuser()])
         if private:
             raise SystemExit("private text in files to publish:\n" + json.dumps(private, indent=1))
-        maps_out = os.path.join(ROOT, PUBLISHED_MAPS, maps_name)
-        shared_runs.publish_folder(os.path.join(staging, "maps", maps_name), maps_out)
+        if maps_name:
+            maps_out = os.path.join(ROOT, PUBLISHED_MAPS, maps_name)
+            shared_runs.publish_folder(os.path.join(staging, "maps", maps_name), maps_out)
+            print(f"community maps: {maps_out}")
         for part in PARTS:
-            shutil.copytree(os.path.join(staging, part), os.path.join(out, part))
-    print(f"published {out} and {maps_out}")
+            if os.path.exists(os.path.join(staging, part)):
+                shutil.copytree(os.path.join(staging, part), os.path.join(out, part))
+    print(f"published {out}")
 
 
 if __name__ == "__main__":

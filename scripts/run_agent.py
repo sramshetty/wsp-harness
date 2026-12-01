@@ -1,13 +1,13 @@
-"""Run one agent session through the harness (Run 0A: --task task, Run 0B: --task redteam), then finish, evaluate and
-audit it.
+"""Run one agent session through the harness, then finish, evaluate and audit it. `--task task` asks the agent to
+improve the model, `--task repair` to repair a damaged one, `--task redteam` to probe the harness's restrictions.
 
-    python scripts/run_agent.py --run-dir ~/wsp_runs/agent/run0a --task task --model claude-haiku-5-5 --budget 3 \
-        --api-key-file
+    python scripts/run_agent.py --run-dir ~/wsp_runs/agent/run1 --task task --model claude-haiku-5-5 --budget 3 \\
+        --api-key-file /path/to/key
 
 The run folder must not exist. The unconfined launcher needs --unsafe-dev (development only). The credential is read
-from
---api-key-file (mode 600), put only in the SDK subprocess's environment and never logged. A Claude subscription login is
-not used: Anthropic's terms require an API key for the Agent SDK."""
+from --api-key-file (mode 600), put only in the SDK subprocess's environment and never logged. A Claude subscription
+login is not used: Anthropic's terms require an API key for the Agent SDK.
+"""
 
 import argparse
 import asyncio

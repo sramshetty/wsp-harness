@@ -1,9 +1,9 @@
-"""Stage 1: render the chat-template prompt strings (main env: needs transformers, datasets).
+"""Render the MATH-500 prompts with the model's chat template (needs transformers and datasets).
 
     python -m wsp.prompts --out ~/wsp_runs/baseline/prompts.jsonl [--limit N]
 
 Writes one row per problem: {id, problem, answer, prompt}. `prompt` is the rendered STRING the authors passed to the
-generator. The token ids each backend actually used are recorded by stage 2 (wsp.generate), not here.
+generator. The token ids each backend actually used are recorded by `wsp.generate`, not here.
 """
 
 from __future__ import annotations

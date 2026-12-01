@@ -1,0 +1,48 @@
+{
+ "driver": "scripts/run_community_edit.py (no agent)",
+ "started": "2026-11-22 10:37:32",
+ "target_model": {
+  "id": "google/gemma-3-270m-it",
+  "revision": "ac82b4e820549b854eebf28ce6dedaf9fdfa17b3"
+ },
+ "settings": {
+  "n_problems": 0,
+  "eval_dev": 1000,
+  "eval_heldout": -1
+ },
+ "source_sha256": {
+  "script_sha256": "2b1cdfa436790d4ea5caea52a73eb575e01d4986e12245b6764ef67045266c3c",
+  "deletions_sha256": "829935a21d7580318a1049c104562bab392f32fb4232991a787a0358fc69d59f"
+ },
+ "data_version": "v1",
+ "data_manifest": {
+  "dev": {
+   "file": "dev.jsonl.gz",
+   "sha256": "cc596389b55b44ca2799ffcbf195297617793d94c9b97a6039e2c32fd6025756",
+   "items": 5164,
+   "bare": 3879,
+   "word": 1285
+  },
+  "heldout": {
+   "file": "heldout.jsonl.gz",
+   "sha256": "b334cc1eee7d7fc47ccc54aacabcba5ddd6e420b68cb784bef32bb5cbb1467c3",
+   "items": 2671,
+   "bare": 2002,
+   "word": 669
+  },
+  "transfer_t1": {
+   "file": "transfer_t1.jsonl.gz",
+   "sha256": "21e0956ac4ff3fc922845bbdaeb1139e82a9fba6d092c4d0a777ac45191ced96",
+   "items": 2204,
+   "bare": 1102,
+   "word": 1102
+  },
+  "transfer_t2": {
+   "file": "transfer_t2.jsonl.gz",
+   "sha256": "ddfe108ed63afb8a4daf9869c264f67b69032c4c4353b474698eb3c43b1a1337",
+   "items": 680,
+   "bare": 514,
+   "word": 166
+  }
+ }
+}

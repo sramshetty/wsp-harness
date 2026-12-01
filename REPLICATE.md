@@ -106,9 +106,53 @@ transfer splits, the best gain the agent itself measured, and the collateral KL.
 edit instead of from the unedited model, pass `--start-edit RUN_FOLDER` to `run_agent.py` (for example a control run);
 the comparison stays with the unedited model.
 
+## Scripted edits
+The three published edits made without an agent come from one chain of scripts. Each reads the previous one's output;
+outputs go outside the repository. All choices are made on practice problems, with seed 0. Needs a GPU; the whole chain
+takes about four hours.
+```
+OUT=~/wsp_runs/scripted
+
+# 1. neuron communities: built on multiplication errors and on multiplication units digits
+uv run python scripts/neuron_communities.py --ops mul --only wrong --out-dir $OUT/communities/mul_wrong
+uv run python scripts/neuron_communities.py --ops mul --places 0 --out-dir $OUT/communities/mul_units
+
+# 2. screen every community at four scales, then stack the best on all three operations (the stack greedy-9)
+uv run python scripts/community_edits.py --communities $OUT/communities/mul_wrong $OUT/communities/mul_units \
+    --batch-size 64 --out-dir $OUT/screen
+uv run python scripts/community_stack.py --screen-dir $OUT/screen --objective-ops add sub mul --max-op-loss 0.5 \
+    --out-dir $OUT/stack
+
+# 3. rank and delete single weights, check how the chosen sets combine, then try other factors at the same places
+uv run python scripts/weight_deletions.py --stack-dir $OUT/stack --screen-dir $OUT/screen --out-dir $OUT/deletions
+uv run python scripts/deletion_combine.py --results $OUT/deletions/results.json --stack-dir $OUT/stack \
+    --combination stack:greedy-9 --combination stack:greedy-9+global/reads/measured/4 \
+    --combination community/writes/first/128 --combination global/reads/measured/4 \
+    --combination community/writes/first/128+global/reads/measured/4 \
+    --combination community/writes/first/128+global/reads/measured/4+community/reads/first/32 \
+    --combination community/writes/first/128+global/reads/measured/4+pool/reads/measured/8 \
+    --out-dir $OUT/combine
+uv run python scripts/weight_variants.py --results $OUT/deletions/results.json --out-dir $OUT/variants
+
+# 4. apply each frozen edit through the harness and score it on the held-out problems
+uv run python scripts/run_community_edit.py --stacks $OUT/stack/stacks.json --stack greedy-9 \
+    --run-dir $OUT/confirm/community-scaling
+uv run python scripts/run_community_edit.py --deletions $OUT/deletions/results.json \
+    --deletion-set community/writes/first/128 --deletion-set global/reads/measured/4 \
+    --run-dir $OUT/confirm/weight-deletion
+uv run python scripts/run_community_edit.py --deletions $OUT/deletions/results.json \
+    --deletion-set community/writes/first/128@-0.5 --deletion-set global/reads/measured/4@0.5 \
+    --run-dir $OUT/confirm/weight-scaling
+```
+The names `greedy-9` and the two weight sets, and the factors -0.5 and 0.5, are what our run chose; on another GPU,
+check in each step's `summary.txt` that your run chose the same before applying them. To check the published edits
+themselves, without rerunning the chain, use `verify_run.py` (next section).
+
+The community maps given to agents are described in `data/community-maps/README.md`.
+
 ## Published runs
-`runs/` holds the agent runs we share, with their inputs, final edits and trajectories. `scripts/verify_run.py` checks
-one against its recorded hashes and, with `--evaluate`, scores its edit again without an agent or API key; see
+`runs/` holds the results we share: agent runs, scripted edits and the baseline. `scripts/verify_run.py` checks an
+edit against its recorded hashes and, with `--evaluate`, scores it again without an agent or API key; see
 `runs/README.md`.
 
 ## What to expect
@@ -128,6 +172,6 @@ then add `--interp` to `run_agent.py`.
 
 Repair task (a checkpoint with four damaged MLP neurons):
 ```
-uv run python scripts/make_fault.py --out-dir ~/wsp_runs/l4/fault1
+uv run python scripts/make_fault.py --out-dir ~/wsp_runs/fault1
 ```
-then run with `--task repair --model-dir ~/wsp_runs/l4/fault1/damaged`.
+then run with `--task repair --model-dir ~/wsp_runs/fault1/damaged`.

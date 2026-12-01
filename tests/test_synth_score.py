@@ -75,7 +75,7 @@ def test_grade_accepts_thousands_commas_for_large_answers():
     ],
 )
 def test_grade_natural_mode(text, strict, lenient):
-    # Pins: natural mode (T1b): strict = the LAST \\boxed{} content equals the answer; lenient = the last integer does.
+    # Pins: natural mode: strict = the LAST \\boxed{} content equals the answer; lenient = the last integer does.
     graded = synth_score.grade(ITEM, text, "natural")
     assert (graded["exact_strict"], graded["exact_lenient"]) == (strict, lenient)
 

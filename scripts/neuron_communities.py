@@ -23,8 +23,7 @@ Pipeline (offline; no agent, no weight change):
          neurons is necessary (KL >= tau_N), and zeroing all of S except the community and the always-on neurons
          keeps the prediction (KL <= tau_S); `--sufficiency full` instead zeroes all the community's layers at once;
        - specificity: necessity on units where the community is not engaged.
-Raw arrays go to `--out-dir` (outside the repo); copy `summary.txt`, `communities.json` and `config.json` to `results/`
-for a real run.
+Writes `summary.txt`, `communities.json`, `config.json` and the raw arrays to `--out-dir` (outside the repository).
 
 Usage:
     uv run --no-sync python scripts/neuron_communities.py --out-dir ~/wsp_runs/communities/all

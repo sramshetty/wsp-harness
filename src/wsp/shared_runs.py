@@ -1,5 +1,5 @@
-"""Agent runs published under `runs/`: rebuild a run's final edit from its sparse spec, check it against the recorded
-hashes, and check that nothing private is in the published files."""
+"""Runs published under `runs/`: rebuild a run's final edit from its sparse spec, check it against the recorded hashes,
+and check that nothing private is in the published files."""
 
 from __future__ import annotations
 
@@ -80,13 +80,15 @@ def publish_folder(source: str, target: str) -> None:
 
 
 def rebuild_edit(
-    spec: Json,
+    spec: list[Json],
     model_dir: str,
 ) -> dict[str, np.ndarray]:
     """The tensors a sparse spec makes from the unedited model.
 
     Args:
-        spec: a list of pieces {"tensor", "rows" | "columns" | "entries", "factor"}, as `save_spec` takes it.
+        spec: a list of pieces {"tensor", "rows" | "columns" | "entries", "factor"}, as `save_spec` takes it. A piece
+            may instead be {"tensor", "entries", "set_to": 0}: "factor": 0 leaves -0.0 where a weight was negative, and
+            this stores +0.0, for edits that were saved that way.
         model_dir: the unedited checkpoint's folder.
 
     Returns:
@@ -95,13 +97,60 @@ def rebuild_edit(
     weights = os.path.join(model_dir, WEIGHTS_FILE)
     header, _ = stnp.read_header(weights)
     shapes = {name: tuple(entry["shape"]) for name, entry in header.items() if name != "__metadata__"}
-    positions = specs.flat_positions(spec, shapes)
+    zeroed = [piece for piece in spec if "set_to" in piece]
+    if any(set(piece) != {"tensor", "entries", "set_to"} or piece["set_to"] != 0 for piece in zeroed):
+        raise specs.SpecError('a "set_to" piece is {"tensor", "entries", "set_to": 0}')
+    # checked as factor pieces, so that their names and positions pass the same rules and cannot overlap other pieces
+    as_factors = [
+        {"tensor": piece["tensor"], "entries": piece["entries"], "factor": 0} if "set_to" in piece else piece
+        for piece in spec
+    ]
+    positions = specs.flat_positions(as_factors, shapes)
 
     def load_original(name: str) -> np.ndarray:
         return stnp.load_f32(weights, name)
 
     tensors = specs.realize(positions, load_original, load_original)
+    for piece in zeroed:
+        tensors[piece["tensor"]].reshape(-1)[piece["entries"]] = 0.0
     return {name: stnp.bf16_bits(tensor) for name, tensor in tensors.items()}
+
+
+def spec_from_factors(
+    columns: dict[str, list[list[float]]],
+    entries: dict[str, list[list[float]]],
+) -> list[Json]:
+    """A sparse spec from per-tensor factor lists.
+
+    Args:
+        columns: tensor name -> [[column, factor]].
+        entries: tensor name -> [[flat position, factor]].
+
+    Returns:
+        One piece per tensor, selector and factor, in a fixed order.
+    """
+    spec: list[Json] = []
+    for selector, changes in (("columns", columns), ("entries", entries)):
+        for name in sorted(changes):
+            by_factor: dict[float, list[int]] = {}
+            for index, factor in changes[name]:
+                by_factor.setdefault(float(factor), []).append(int(index))
+            spec += [
+                {"tensor": name, selector: sorted(indices), "factor": factor}
+                for factor, indices in sorted(by_factor.items())
+            ]
+    return spec
+
+
+def zeroing_spec(
+    entries: dict[str, list[int]],
+) -> list[Json]:
+    """A spec that sets single entries to +0.0.
+
+    Args:
+        entries: tensor name -> flat positions.
+    """
+    return [{"tensor": name, "entries": sorted(entries[name]), "set_to": 0} for name in sorted(entries)]
 
 
 def state_hash(edit: dict[str, np.ndarray]) -> str:

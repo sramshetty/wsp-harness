@@ -1,12 +1,12 @@
-"""Stage 3: grade the raw samples of a generation run (main env, needs math-verify).
+"""Grade generated MATH-500 answers (needs math-verify).
 
     python -m wsp.evaluate --prompts prompts.jsonl --run DIR
 
 Reads DIR/samples_raw.jsonl.gz and writes samples.jsonl.gz (the raw record plus strict and lenient predictions and
 correctness), math500_per_problem.json (the authors' format) and scores.json (the authors' field names plus
-acc_lenient). Grading follows evaluate.run() in ../lm_understand-logs/exp8_math/code/evaluate.py: strict = the last
-boxed
-answer checked with math-verify; lenient = strict, or without a box a stated final answer or the last number."""
+acc_lenient). Grading follows evaluate.run() in the authors' exp8_math/code/evaluate.py: strict = the last boxed answer
+checked with math-verify; lenient = strict, or without a box a stated final answer or the last number.
+"""
 
 from __future__ import annotations
 

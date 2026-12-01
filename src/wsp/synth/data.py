@@ -59,14 +59,14 @@ def freeze(
         version: name of the new version.
         seed: generation seed.
         root: data directory (default ROOT).
-        specs: per-split specs (default PROPOSED_SPECS).
+        specs: per-split specs (default SPLIT_SPECS).
         notes: free text stored in the manifest.
     """
     root = root or ROOT
     version_dir = os.path.join(root, version)
     if os.path.exists(version_dir):
         raise FileExistsError(f"{version_dir} exists: a frozen version is never edited; make a new version")
-    specs = specs or synth_gen.PROPOSED_SPECS
+    specs = specs or synth_gen.SPLIT_SPECS
     splits, report = synth_gen.build_splits(seed, specs)
     os.makedirs(version_dir)
     files = {}
@@ -91,7 +91,7 @@ def freeze(
         "train_templates": synth_gen.TRAIN_T,
         "held_templates": synth_gen.HELD_T,
         "cell_classes_sha256_note": "cell_classes.json defines informative / floor / ceiling from the unedited model's "
-        "pilot",
+        "scores",
         "short_cells": [{k: row[k] for k in ("cell", "splits", "found", "wanted")} for row in report if row["short"]],
         "notes": notes,
     }
@@ -104,7 +104,7 @@ def freeze(
     open(os.path.join(version_dir, "SPLITS.md"), "w").write(
         f"# Synthetic arithmetic data, version {version}\n\nFrozen {manifest['created']}, seed {seed}. **Never "
         "edited**: any change is a new version.\n"
-        f"Built by `wsp.synth.data freeze` from `gen.PROPOSED_SPECS`; code hashes and specs are in `manifest.json`.\n\n"
+        f"Built by `wsp.synth.data freeze` from `gen.SPLIT_SPECS`; code hashes and specs are in `manifest.json`.\n\n"
         + "\n".join(rows)
         + "\n"
     )

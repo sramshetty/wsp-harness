@@ -1,11 +1,12 @@
-"""Stage 2: generation, one module for both backends (HF in the main env; vLLM in its own venv with
+"""Generate MATH-500 answers with either backend (HF in the main environment; vLLM in its own environment, with
 `PYTHONPATH=src ~/venvs/wsp-vllm/bin/python -m wsp.generate ...`).
 
     python -m wsp.generate --backend {hf,vllm} --prompts prompts.jsonl --out DIR [--n 4] [--max-tokens 8192]
 
 Writes to DIR: samples_raw.jsonl.gz (one row per sample), prompt_ids.jsonl (the prompt token ids as the backend used
 them) and run.json (backend, versions, sampling, timing). finish_reason is 'stop' or 'length' as in vLLM; token_ids
-include the stop token, `text` does not. Backends agree statistically, not bit for bit."""
+include the stop token, `text` does not. Backends agree statistically, not bit for bit.
+"""
 
 from __future__ import annotations
 
