@@ -38,6 +38,31 @@ splits and checks their SHA-256 against the values pinned in `src/wsp/synth/data
 A frozen version is never edited: a change is a new version. The tests regenerate the data into a temporary folder
 when `results/synth` is absent.
 
+## MATH-500 baseline
+The published answers are in `runs/math500-baseline/`. To grade them again and compare with the authors' results (CPU):
+```
+git clone https://github.com/RikiyaT/lm_understand-logs ../lm_understand-logs
+git -C ../lm_understand-logs checkout 4d09ba6
+uv run python -m wsp.compare --run runs/math500-baseline
+```
+To generate the answers again (GPU), build the separate vLLM environment once (it pins its own torch; about 15 GB of
+disk while installing, then `uv cache clean`), which also needs a C compiler:
+```
+uv venv --python 3.11 ~/venvs/wsp-vllm
+uv pip install --python ~/venvs/wsp-vllm/bin/python -r envs/vllm-requirements.txt
+```
+then render the prompts, generate, grade and compare:
+```
+RUN=~/wsp_runs/baseline
+uv run python -m wsp.prompts --out $RUN/prompts.jsonl
+VLLM_USE_FLASHINFER_SAMPLER=0 PYTHONPATH=src ~/venvs/wsp-vllm/bin/python -m wsp.generate --backend vllm \
+    --prompts $RUN/prompts.jsonl --out $RUN/vllm
+uv run python -m wsp.evaluate --prompts $RUN/prompts.jsonl --run $RUN/vllm
+uv run python -m wsp.compare --run $RUN/vllm --out $RUN/vllm/comparison.md
+```
+`VLLM_USE_FLASHINFER_SAMPLER=0` is needed where the CUDA compiler is not installed. The published run took about four
+and a half minutes of generation.
+
 ## Check the install
 ```
 uv run pytest tests -q
@@ -91,7 +116,7 @@ one against its recorded hashes and, with `--evaluate`, scores its edit again wi
   between GPUs).
 - Agent runs are stochastic: compare several runs and report standard errors, not single numbers.
 - Re-scoring a saved edit is deterministic apart from small bfloat16 differences between GPUs.
-- `results/FINDINGS.md` lists what we found and how each claim was measured.
+- `results/FINDINGS.md` lists the key results and what is published to check each one.
 
 ## Optional components
 Interpretation tools (sparse autoencoders and transcoders from Gemma Scope):

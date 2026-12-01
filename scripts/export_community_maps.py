@@ -19,7 +19,7 @@ from wsp.harness.interp import encoding
 from wsp.synth import data as synth_data
 
 OPERATIONS = ["add", "sub", "mul"]
-SCALES = [0.0, 0.5, 1.5, 2.0]  # the scales of the community screen behind finding 28
+SCALES = [0.0, 0.5, 1.5, 2.0]  # the scales of the community screen
 TEST_KEYS = (
     "layers",
     "ops",

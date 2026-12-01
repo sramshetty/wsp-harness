@@ -1,5 +1,7 @@
 # Published runs
 
+## Agent runs
+
 Agent runs we share, each with its inputs, its final edit, its scores and its trajectory. The edits are stored as short
 specs against the pinned base model, so no model weights are in this repository.
 
@@ -7,7 +9,13 @@ specs against the pinned base model, so no model weights are in this repository.
 |---|---|---|---|
 | [`opus-5.5-no-recipe`](opus-5.5-no-recipe/) | Claude Opus 5.5, effort high, no screening recipe | +4.19 ± 0.69 (50.84% to 55.04%) | 0.24 |
 
-## What a run folder holds
+## Baseline
+
+| Run | What | Result |
+|---|---|---|
+| [`math500-baseline`](math500-baseline/) | the unedited model on MATH-500, 500 problems x 4 samples | 3.20% strict, 7.55% lenient; the authors' 2.75% and 6.80% lie inside our intervals |
+
+## What an agent run folder holds
 
 | Path | Contents |
 |---|---|
@@ -19,7 +27,7 @@ specs against the pinned base model, so no model weights are in this repository.
 Inputs that runs share are in [`../data/`](../data/): the neuron-community maps given to agents are in
 [`../data/community-maps/`](../data/community-maps/).
 
-## Verify a run
+## Verify an agent run
 
 ```
 uv sync
@@ -29,7 +37,7 @@ uv run python scripts/verify_run.py runs/opus-5.5-no-recipe              # input
 uv run python scripts/verify_run.py runs/opus-5.5-no-recipe --evaluate   # score the edit again (GPU, a few minutes)
 ```
 
-## Publish a run
+## Publish an agent run
 
 `scripts/export_run.py` builds a run folder from a finished run of `run_agent.py` (see its docstring). It refuses to
 publish if the edit spec does not rebuild the final edit bit for bit, if the inputs differ from what the run recorded,

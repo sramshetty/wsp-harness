@@ -76,7 +76,8 @@ and +1.3 ± 2.6 on others, dropped it, built a fresh validation set and measured
 - **One run.** Agent runs vary a lot; this is not a rate of success.
 - **Not a controlled comparison.** Sonnet 5.5 runs without a recipe gained 0 to +2.0 points, but model, effort and
   prompt all differ from this run. Sonnet 5.5 **with** a recipe gained more than this run (+5.69 ± 0.67, KL 0.094;
-  [`FINDINGS.md`](../../results/FINDINGS.md) 31-35).
+  run `screen_b` in
+  [`FINDINGS.md`](../../results/FINDINGS.md)).
 - **The agent did not start from nothing.** The community maps in [`data/community-maps/`](../../data/community-maps/) come from
   our earlier work on this model, and the tools `screen` and `attribute` were built from that work.
 - **The held-out set** was never shown to the agent, but we have scored other edits on it too.

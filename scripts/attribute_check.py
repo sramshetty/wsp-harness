@@ -1,4 +1,4 @@
-"""Acceptance check for `attribute`: does it reproduce the first-order ranking behind the 132-weight edit (finding 29)?
+"""Acceptance check for `attribute`: does it reproduce the first-order ranking behind the 132-weight edit?
 
 On the unedited model (as `weight_deletions.py` ranked them: no base stack), `attribute` ranks the `down_proj` entries
 of greedy-9's 25 neurons on the pooled selection halves of add, sub and mul (seed 0), and its top 128 is compared with

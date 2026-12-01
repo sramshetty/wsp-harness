@@ -6,6 +6,7 @@ from __future__ import annotations
 from wsp.types import Json
 
 MATH500 = "HuggingFaceH4/MATH-500"
+MATH500_REVISION = "6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be"  # the dataset version of the published baseline
 
 
 def load_math500() -> list[Json]:
@@ -15,7 +16,7 @@ def load_math500() -> list[Json]:
 
     return [
         {"id": row["unique_id"], "problem": row["problem"], "answer": row["answer"]}
-        for row in load_dataset(MATH500, split="test")
+        for row in load_dataset(MATH500, revision=MATH500_REVISION, split="test")
     ]
 
 
@@ -25,5 +26,5 @@ def load_math500_meta() -> dict[str, Json]:
 
     return {
         row["unique_id"]: {"level": row["level"], "subject": row["subject"]}
-        for row in load_dataset(MATH500, split="test")
+        for row in load_dataset(MATH500, revision=MATH500_REVISION, split="test")
     }

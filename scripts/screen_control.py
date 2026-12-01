@@ -1,6 +1,6 @@
 """Scripted control for `screen`: run greedy-9's candidate pool through screen's greedy stacking, with no agent.
 
-The pool is the 40 community scalings `community_stack.py` stacked into greedy-9 (finding 28); each becomes a spec of
+The pool is the 40 community scalings `community_stack.py` stacked into greedy-9; each becomes a spec of
 whole `down_proj` columns. Greedy runs on the same per-operation selection halves (seed 0), with the same per-operation
 loss cap (0.5 points) and step limit (15), and reports each step on the validation halves. The original measured in
 float32 through activation hooks and let pieces sharing neurons at the same scale merge; screen measures the bf16

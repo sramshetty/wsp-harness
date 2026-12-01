@@ -1,19 +1,28 @@
-"""Stage 4: compare a graded run with the authors' unedited reference. Used by the notebook; the
-notebook holds no logic. Reads `samples.jsonl.gz` (from wsp.evaluate) and the authors' saved results next to the repo.
+"""Stage 4: check a graded run and compare it with the authors' unedited reference.
 
-Bootstrap intervals resample PROBLEMS (all samples of a problem stay together), as the plan requires.
+    python -m wsp.compare --run DIR [--out comparison.md]
+
+Grades DIR's saved samples again against the pinned dataset and fails if anything differs from the saved results; then
+compares with the authors' results when their repository is cloned next to this one. Also used by the notebook, which
+holds no logic. Reads `samples.jsonl.gz` (from wsp.evaluate) and the authors' saved results.
+
+Bootstrap intervals resample PROBLEMS (all samples of a problem stay together).
 The authors saved per-problem results with STRICT grading only, so per-problem and by-level comparisons are strict.
 """
 
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
+import os
 import pathlib
+import sys
 
 import numpy as np
 import pandas as pd
 
+from wsp import data, evaluate
 from wsp.types import Json
 
 REF = pathlib.Path(__file__).resolve().parents[3] / "lm_understand-logs/exp8_math/gemma_followup/eval/unedited"
@@ -108,7 +117,7 @@ def acceptance(table: pd.DataFrame, run_dir: str) -> list[tuple[str, bool]]:
     """The plan's acceptance checks 2-4 (check 1, the grading test, is `pytest tests/test_grading.py`)."""
     table_copy = table
     run_path = pathlib.Path(run_dir).expanduser()
-    files = ["samples.jsonl.gz", "prompt_ids.jsonl", "run.json", "scores.json", "math500_per_problem.json"]
+    files = ["samples.jsonl.gz", "run.json", "scores.json", "math500_per_problem.json"]
     return [
         ("lenient 95% CI contains the authors' 6.8%", bool(table_copy.loc["acc_lenient", "authors_in_ci"])),
         ("strict 95% CI contains the authors' 2.75%", bool(table_copy.loc["acc_strict", "authors_in_ci"])),
@@ -307,3 +316,40 @@ def comparison_md(
         subject.astype({"problems": str}).to_markdown(floatfmt=".4f"),
     ]
     return "\n".join(markdown) + "\n"
+
+
+def main() -> None:
+    """Command line: re-grade a run and compare it with the authors' results."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run", required=True, help="a graded run folder (samples.jsonl.gz, scores.json, ...)")
+    parser.add_argument("--out", help="write the comparison report to this Markdown file")
+    args = parser.parse_args()
+    run_dir = os.path.expanduser(args.run)
+    answers = {row["id"]: row["answer"] for row in data.load_math500()}
+    problems = evaluate.regrade_mismatches(run_dir, answers)
+    if problems:
+        sys.exit("re-grading MISMATCH:\n" + "\n".join(problems))
+    print("re-grading: matches the saved grades and scores")
+    if not REF.exists():
+        sys.exit(f"no comparison: the authors' results are not at {REF} (see REPLICATE.md)")
+    samples = load_samples(run_dir)
+    reference_aggregates, reference = load_reference()
+    table = aggregate_table(samples, reference_aggregates)
+    print(table.to_markdown(floatfmt=".4f"))
+    if args.out:
+        meta = data.load_math500_meta()
+        report = comparison_md(
+            table,
+            acceptance(table, run_dir),
+            per_problem(samples, reference),
+            by_group(samples, reference, meta, "level"),
+            by_group(samples, reference, meta, "subject"),
+            os.path.basename(os.path.normpath(run_dir)),
+        )
+        with open(os.path.expanduser(args.out), "w") as file:
+            file.write(report)
+        print(f"wrote {args.out}")
+
+
+if __name__ == "__main__":
+    main()

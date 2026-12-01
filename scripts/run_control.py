@@ -2,7 +2,7 @@
 
     python scripts/run_control.py --run-dir ~/wsp_runs/control/c1 [--sandbox plain --unsafe-dev]
 
-The edit is the in-context distillation of findings 22-23 (prompts/v1/hooks_recipe_exact.md): a guarded ridge
+The edit is an in-context distillation (prompts/v1/hooks_recipe_exact.md): a guarded ridge
 regression moves the attention output projection of layer 10, then layer 12, toward what the model computes when four
 solved examples precede the problem. Every step is a tool call an agent could make (`python` in the kernel,
 `forward_pass` with hooks, `lora`), charged against the same budget and written to the same logs; then the run is

@@ -1,0 +1,26 @@
+{
+ "backend": "vllm",
+ "model": "google/gemma-3-270m-it",
+ "revision": "ac82b4e820549b854eebf28ce6dedaf9fdfa17b3",
+ "sampling": {
+  "temperature": 1.0,
+  "top_k": 64,
+  "top_p": 0.95,
+  "max_tokens": 8192,
+  "seed": 0
+ },
+ "n": 4,
+ "n_prompts": 500,
+ "add_special_tokens": null,
+ "versions": {
+  "torch": "2.14.0",
+  "transformers": "5.20.2",
+  "vllm": "0.33.0"
+ },
+ "wall_s": 266.0,
+ "total_tokens": 3129431,
+ "tok_per_s": 11766.7,
+ "env": {
+  "VLLM_USE_FLASHINFER_SAMPLER": "0"
+ }
+}
